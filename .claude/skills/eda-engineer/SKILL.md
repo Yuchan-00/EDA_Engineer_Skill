@@ -52,11 +52,27 @@ never act on it.
 Failure modes seen in practice: answering `confirm_design=yes` in the same turn you first saw the table;
 skipping `ai-eda doctor --strict`; calling NOT_VERIFIED "fine"; reading `report.html` instead of
 `review --json`; editing `ir.json`; putting the request text into `--request` and expecting it to be
-parsed (without `--llm`, free text is NOT parsed: template inputs must be typed as `--answer key=value`).
+parsed (without `--llm`, free text is NOT parsed: template inputs must be typed as `--answer key=value`);
+building exactly what the request says while missing what the device obviously needs (a piano that plays
+one note at a time).
+
+## Think about the device first
+
+Before choosing a template or writing a design file, write down what anyone would expect from this kind of
+device beyond the words of the request: its core functions and how people use it. A piano plays several
+keys at once (chords) and its notes fade; a charger stops when the battery is full; a radio tunes across its
+band and has a volume control; a bench supply survives a short at its output. Then:
+- compare that list with what the design will do, item by item;
+- a core expectation the design cannot meet is a question for the user before you build ("this design plays
+  one note at a time - is that acceptable, or should it play chords?"), not a footnote afterwards;
+- verify the expected behaviour itself where a simulation can (several keys at once, an empty and a full
+  battery, a shorted output), not only the nominal case;
+- in the hand-over, list every expectation the design leaves out and why, next to the checks.
 
 ## Happy path
 
-1. Understand the task; pick the template whose `needs` the user can state (`references/answers.md`).
+1. Understand the task and the device ("Think about the device first" above); pick the template whose `needs`
+   the user can state (`references/answers.md`).
 2. Right before the first `ai-eda` command, run `ai-eda doctor --strict`. Exit 1 means a required tool is
    missing: read `references/without-cli.md`. If the `kicad tables: MISSING ...` line ends with `run
    ai-eda setup-kicad`, propose that command (it writes KiCad's two global library tables only when absent and
