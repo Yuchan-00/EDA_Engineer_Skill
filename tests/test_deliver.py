@@ -419,6 +419,29 @@ class DeliverTest(unittest.TestCase):
             self.assertIn("demo/deliverables/주요결과_보고서.html", names)
             self.assertFalse([n for n in names if "my_notes" in n or "quote_from_fab" in n])
 
+    def test_a_record_that_spells_the_project_folder_another_way_is_still_inside(self) -> None:
+        """A Windows 8.3 short name or macOS /var for /private/var: here a symlinked parent, the same folder by another name."""
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            real.mkdir()
+            alias = Path(tmp) / "alias"
+            try:
+                alias.symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("no symlinks on this system")
+            project = make_project(real)
+            spelled = str(alias / "demo" / "evidence" / "measurement.txt")
+            (project / "evidence").mkdir()
+            (project / "evidence" / "measurement.txt").write_text("measured", encoding="utf-8")
+            ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+            ir["validation"]["results"].append({"check_id": "x", "status": "PASS", "evidence": [{"path": spelled}]})
+            (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+            index, selected = deliver.delivery_index(project, "demo", [])
+            rows = [r for r in index["references"] if r["reference"] == spelled]
+            self.assertEqual([r["outcome"] for r in rows], ["included"])
+            self.assertEqual(rows[0]["package_path"], "demo/evidence/measurement.txt")
+            self.assertIn("demo/evidence/measurement.txt", selected)
+
     def test_os_errors_are_explained_by_their_kind(self) -> None:
         import errno
         self.assertIn("disk is full", deliver.os_error_message(OSError(errno.ENOSPC, "No space left", "x.zip")))

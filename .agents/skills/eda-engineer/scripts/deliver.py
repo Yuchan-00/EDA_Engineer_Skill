@@ -921,7 +921,13 @@ def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, d
             continue
         path = Path(os.path.abspath(project / Path(reference.replace("\\", "/"))))
         try:
-            relative = path.relative_to(project)
+            try:
+                relative = path.relative_to(project)
+            except ValueError:
+                # the project folder spelled another way (a Windows 8.3 short name such as RUNNER~1, macOS /var for
+                # /private/var, a symlinked parent): judged by where the file really is, then named by that place
+                relative = path.resolve().relative_to(project)
+                path = project / relative
             resolved = path.resolve()
             resolved.relative_to(project)
         except ValueError:
