@@ -22,8 +22,8 @@ the absolute folder paths of this computer; the README says so.
 Without kicad-cli the pictures are left out; without a browser the .html files are written and the PDFs are not.
 
 Exit codes: 0 written (the README says what did not pass); 1 the project has no board yet, or pipeline.json records no
-stage outcome; 2 usage error, or a file could not be replaced (open in another program). Python 3.8 or newer, standard
-library only.
+stage outcome; 2 usage error, a project id that is not a plain name, or a file could not be written or replaced. Python 3.8
+or newer (checked in CI on 3.8 to 3.13), standard library only.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import errno
 import glob
 import hashlib
 import html
@@ -430,7 +431,8 @@ def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covere
         plot = raw["plot"].lower()
         x_label, log_x = (t["x_freq"], True) if "ac" in plot else (t["x_time"], False) if "transient" in plot else (f'{t["x_sweep"]}: {names[0]}', False)
         caption = t["wave_cap"].format(a=ident, f=shown, n=len(rows), s=t["wave_stride"].format(k=stride) if stride > 1 else "")
-        parts.append(f'<figure>{waveform_svg(f"{t["wave"]} — {ident}", x_label, xs, series, log_x)}<figcaption>{esc(caption)}</figcaption></figure>')
+        chart = waveform_svg(t["wave"] + " — " + ident, x_label, xs, series, log_x)  # no nested same-quote f-string: that needs Python 3.12
+        parts.append(f"<figure>{chart}<figcaption>{esc(caption)}</figcaption></figure>")
     return "".join(parts)
 
 
@@ -986,14 +988,26 @@ def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, d
             "files": {p: metadata[p] for p in sorted(selected)}}, selected
 
 
+def own_reports(out: Path) -> list[Path]:
+    """The report files this script writes into ``out`` (both languages, .html and .pdf) that exist now."""
+    stems = sorted({TEXT[lang][key] for lang in TEXT for key in ("summary_stem", "detail_stem")})
+    return [p for stem in stems for p in (out / f"{stem}.html", out / f"{stem}.pdf") if p.is_file()]
+
+
+def safe_name(name: str) -> bool:
+    """Whether a project id can name files inside the project folder and the zip's top folder: one plain name, no path."""
+    return bool(name) and name not in (".", "..") and not any(c in name for c in '/\\:') and not any(ord(c) < 32 for c in name)
+
+
 def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], summary_stem: str, stopped: str | None = None, *, target: Path | None = None) -> Path:
     project = project.resolve()
-    if not name or name in (".", "..") or any(c in name for c in '/\\:'):
+    if not safe_name(name):
         raise ValueError("project id must be a single safe archive folder name")
     # the project's own files by their exact names (an id with [ or * in it is not a pattern), the folders by pattern
     files = [p for p in (project / f"{name}{ext}" for ext in (".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_prl", ".cir")) if p.is_file()]
-    for pattern in ("bom.csv", "cpl.csv", "ir.json", "pipeline.json", "report.html", "gerber/*", "reports/*", f"{OUT_DIR}/*.pdf", f"{OUT_DIR}/*.html", f"{OUT_DIR}/pictures/*.svg"):
+    for pattern in ("bom.csv", "cpl.csv", "ir.json", "pipeline.json", "report.html", "gerber/*", "reports/*", f"{OUT_DIR}/pictures/*.svg"):
         files += [p for p in sorted(project.glob(pattern)) if p.is_file()]
+    files += own_reports(project / OUT_DIR)  # the two reports this script wrote, not whatever else lies in deliverables/
     index, selected = delivery_index(project, name, files)
     association = index["pipeline_ir_association"]
     rewritten = sorted({r["package_path"] for r in index["references"] if r["outcome"] == "included_changed"})
@@ -1046,6 +1060,18 @@ def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], sum
     return target
 
 
+def os_error_message(e: OSError) -> str:
+    """What to tell the user about a file the script could not write or replace, by the error's kind."""
+    what = e.filename or e
+    if e.errno == errno.ENOSPC:
+        return f"cannot write {what}: the disk is full - free some space and run again"
+    if e.errno == errno.EROFS:
+        return f"cannot write {what}: the folder is on a read-only file system"
+    if isinstance(e, PermissionError):  # on Windows a file held open by another program is also refused this way
+        return f"cannot write or replace {what}: permission denied - it may be open in another program, or the folder is not writable"
+    return f"cannot write or replace {what}: {e.strerror or e}"
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # a Korean file name on a console of another code page is printed escaped, not a crash
         if hasattr(stream, "reconfigure"):
@@ -1065,6 +1091,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{project}: no readable ir.json", file=sys.stderr)
         return 2
     name = str((ir.get("project") if isinstance(ir.get("project"), dict) else {}).get("id") or project.name)
+    if not safe_name(name):  # checked before any file is read or written: an id like "../x" would name files outside the project
+        print(f"{project}: the project id {name!r} in ir.json is not a single plain name; nothing was written", file=sys.stderr)
+        return 2
     record = load_json(project / "pipeline.json")
     state = record.get("state") if isinstance(record.get("state"), dict) else {}
     stages = [s for s in state.get("outcomes") or [] if isinstance(s, dict)] if isinstance(state.get("outcomes"), list) else []
@@ -1088,7 +1117,7 @@ def main(argv: list[str] | None = None) -> int:
     out = project / OUT_DIR
     try:
         out.mkdir(exist_ok=True)
-        for stale in [*out.glob("*.pdf"), *out.glob("*.html")]:  # a report of an earlier call (another language, an older run) is not this run's
+        for stale in own_reports(out):  # a report of an earlier call (another language, an older run) is not this run's; other files stay
             stale.unlink()
         pictures = draw(project, name, out)
         if not pictures:
@@ -1114,10 +1143,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cannot package project: {e}", file=sys.stderr)
         return 2
     except OSError as e:
-        print(f"cannot replace {e.filename or e}: it may be open in another program - close it and run again", file=sys.stderr)
+        print(os_error_message(e), file=sys.stderr)
         return 2
     print(f"reports: {out}")
-    for p in sorted(out.glob("*.pdf")) + sorted(out.glob("*.html")):
+    for p in own_reports(out):
         print(f"  {p.name}  ({p.stat().st_size // 1024} kB)")
     print(f"zip: {package}  ({package.stat().st_size // 1024} kB)")
     not_pass = [f"{s.get('stage')} {s.get('status')}" for s in stages if s.get("status") not in OK_STATUSES]
