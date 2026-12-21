@@ -74,7 +74,9 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - 이식성 검사(`--sync`가 `.claude` 사본을 맞춤)
 - [tools/check_report.py](tools/check_report.py) - 보고서에 약속한 절 제목이 있는지 검사
-- [tests/](tests/) - 도구와 `deliver.py`의 테스트(`python -m pytest tests -q`)
+- [tests/](tests/) - 도구와 `deliver.py`의 테스트(`python -m unittest discover -s tests`, 표준 라이브러리만; `pytest`도 됨)
+- [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, `deliver.py`가 다시 쓰는 그림 제목)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
+- [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: Python 3.8~3.13(Linux)과 3.12(Windows, macOS)에서 테스트, `references/pipeline.md`에 적힌 참고 시스템 커밋과의 대조 테스트
 
 ## 기여
 
@@ -82,6 +84,7 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 - "측정함"이라는 주장에는 명령·버전·결과의 기록이 있어야 합니다.
 - 부품 사실(핀 배치, 핀 기능, 정격)은 기억이 아니라 제조사 데이터시트에서 읽고 출처를 적습니다.
 - 테스트를 통과시키려고 허용 오차를 넓히지 않습니다.
+- 더 새로운 AI EDA Engineer에서 읽은 사실을 반영할 때는 `references/pipeline.md` 맨 위의 커밋과 CI 워크플로의 `AI_EDA_ENGINEER_COMMIT`을 함께 바꾸고, `tests/test_contract.py`가 통과하게 하세요.
 
 ## 감사의 말
 
