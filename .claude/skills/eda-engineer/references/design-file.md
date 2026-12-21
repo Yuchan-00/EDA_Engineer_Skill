@@ -25,7 +25,12 @@ ai-eda run ./hp/ir.json --design ./hp_design.json --answer confirm_design=yes --
 - A file that cannot be built is refused before the pipeline starts: exit 2, one stderr line starting `--design:`
   that names the field. Fix the file and run again; never loosen a value, a tolerance or a check to get past it.
 
-## A complete file (measured: the table, then SPICE PASS; review 6 PASS / 8 NOT_VERIFIED without `kicad-cli`)
+## A complete file (measured)
+
+With KiCad 10.0.9 (`kicad-cli` and the library tables) and ngspice-42: the table, then SPICE, ERC and DRC PASS
+(0 errors, 0 warnings), gerbers and drill PASS, review 10 PASS / 4 NOT_VERIFIED. The four left are no derived
+calculation, offline regulatory and part provenance (no MPN), and no fab capability file. Without `kicad-cli`:
+review 6 PASS / 8 NOT_VERIFIED.
 
 ```json
 {
