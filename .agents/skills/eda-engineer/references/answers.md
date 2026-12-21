@@ -66,9 +66,10 @@ exist only with `--llm`); `confirm_facts=yes|no`;
 `reject_regulations=id3`, `propose_regulations=yes` (billed); `pcb.placement=skip`, `pcb.routing=skip`,
 `pcb.routing=partial`, `pcb.silkscreen=skip`.
 
-Accepted confirmations (case-folded, trailing punctuation stripped): yes, y, yep, yeah, ok, okay, confirm,
-confirmed, correct, 네, 예, 응, 확인, 확인합니다, 맞습니다, 맞아요, 좋아요, 승인; rejections: no, n, nope, cancel,
-아니오, 아니요, 아니, 취소, 틀림, 틀렸습니다. "yes, but change X" is neither. A `confirm_design=yes` given
+Accepted confirmations (case-folded, trailing punctuation stripped): yes, y, yep, yeah, yes please, ok, okay,
+confirm, confirmed, correct, 네, 예, 응, 확인, 확인합니다, 맞습니다, 맞아요, 맞음, 좋아요, 승인, also with filler words
+around them (`ok thanks`, `네 감사합니다`); rejections: no, n, nope, cancel, 아니오, 아니요, 아니, 취소, 틀림, 틀렸어요,
+틀렸습니다. "yes, but change X" is neither. A `confirm_design=yes` given
 together with any requirement answer (`application`, a scope answer, `output_current=0 A`) or with
 `confirm_requirements` / `accept_implicit` / `reject_implicit` / `leave_out` is ignored and the table is
 shown again; `confirm_parts`, `confirm_facts`, `datasheet_facts_file`, `*_regulations` and `pcb.*` may
@@ -88,7 +89,7 @@ never assessed.
 `--fab-capability FILE` (fab limits with their page, grounded verbatim), `--catalog CSV` with
 `--catalog-date ISO8601` (sourcing data, never an identity), `--regulatory-candidates PATH`,
 `--sources-dir DIR`, `--no-pdf`, `--browser PATH`. Network flags and the model approval flags are listed in
-`pipeline.md` under "External actions and the only approvals"; model selection flags (`--llm`, `--llm-model`,
+`pipeline.md` under "External actions and the only approvals"; model selection flags (`--llm openrouter|claude|codex|openai_compat`, `--llm-model`,
 `--llm-fallback`, `--llm-task-model`, ...) only in `ai-eda run --help`. A later run with another
 `--llm-model` is refused (exit 2) unless `--llm-allow-model-change`.
 

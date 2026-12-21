@@ -2,8 +2,9 @@
 # The ai-eda pipeline: stages, check ids, statuses, evidence
 
 Read this when you must explain what a stage did, what a check id means, why a status is what it is,
-or what counts as evidence. Facts below were read from the tool's source (ai_eda 0.0.1) and measured on
-KiCad 10.0.6 / ngspice-46; nothing here is a promise about other versions.
+or what counts as evidence. Facts below were read from the tool's source (ai_eda 0.0.1 at AI_EDA_Engineer
+commit 54a7351 of 2026-11-18; the version number alone does not identify it) and measured on KiCad 10.0.6 /
+ngspice-46; nothing here is a promise about other versions.
 
 ## The 19 stages (`ai-eda run`, in order)
 
@@ -107,22 +108,25 @@ as failed).
 
 ## External actions and the only approvals (safety block)
 
-Twelve actions the tool models and the agent never takes first: `git_push`, `external_upload`,
+Thirteen actions the tool models and the agent never takes first: `git_push`, `external_upload`,
 `secret_access`, `system_install`, `system_delete`, `pcb_order`, `component_purchase`, `paid_api_call`,
-`manufacturing_order`, `regulatory_submission`, `network_fetch`, `subscription_use`. An approval never
+`manufacturing_order`, `regulatory_submission`, `network_fetch`, `subscription_use`, `local_model_use`. An approval never
 generalises to another action: each flag grants one, consumed once when the run's network policy or model
 service is built, and every fetch or model call of that run then rides on it (bounded by the trusted hosts
-and the budget). The CLI grants exactly these, and only when the user types the flag:
+and the budget). The CLI grants exactly these when the flag is on the command line. It cannot see who wrote the
+command: the agent types it, so "only when the user asked for the flag" is the agent's rule, not a check of the tool.
 
 | flag or answer | action approved |
 |---|---|
-| `--llm-budget-usd X` / `--llm-budget-tokens N` | paid_api_call (required with `--llm openrouter`) |
-| `--llm claude` | subscription_use (the user's own CLI login; no per-call charge, quota is used) |
+| `--llm-budget-usd X` / `--llm-budget-tokens N` | paid_api_call (required with `--llm openrouter` and with an `--llm openai_compat` server not on this machine) |
+| `--llm claude`, `--llm codex` | subscription_use (the user's own Claude Code / Codex CLI login; no per-call charge, quota is used) |
+| `--llm openai_compat` with `--llm-openai-base-url` on localhost / 127.0.0.1 / ::1 | local_model_use (a model server on this machine: free, no budget) |
 | `--online` (optionally `--trust-host HOST`, `--datasheet-url REF=URL`, `--source-url ID=URL`) | network_fetch: https only, trusted hosts only, archived by sha256 under `<workdir>/sources` |
 | `ai-eda doctor --online` | secret_access (sends the OpenRouter key once to read its limit) |
 | `--answer extract_datasheet_facts=yes`, `--answer propose_regulations=yes` | not an approval: a billed model call spent under the budget or subscription above (needs `--llm`) |
 
 No flag exists for the other eight; they are never done by the tool and must not be done by the agent.
 Without `--llm` the pipeline makes no model call; without `--online` nothing is fetched (no outbound socket
-for sources). The only other outbound connections are model calls (`--llm openrouter`, approved by the budget
-flags; `--llm claude` spawns the user's Claude CLI). `serve` and `gui` listen on 127.0.0.1 without a flag.
+for sources). The only other outbound connections are model calls (`--llm openrouter` or a remote `--llm openai_compat`,
+approved by the budget flags; `--llm claude` / `--llm codex` spawn the user's own CLI; a local `--llm openai_compat`
+stays on this machine). `serve` and `gui` listen on 127.0.0.1 without a flag.
