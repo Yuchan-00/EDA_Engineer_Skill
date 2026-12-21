@@ -6,7 +6,8 @@ question. Everything else: `ai-eda run --help`.
 
 ## How a template is chosen
 
-Only confirmed numeric requirements select a template (`user_requirement` or `authoritative`; model
+With `--design FILE` no template is chosen: the file is the design (its fields are in the design-file reference).
+Without it, only confirmed numeric requirements select a template (`user_requirement` or `authoritative`; model
 extractions count after `confirm_requirements=yes`). Without `--llm` the request text is not parsed, so
 state the inputs as answers, with units: `--answer cutoff_frequency="1 kHz"`. Two matching templates are
 refused as `ambiguous` (for each template with leavable keys the message names `to build <id>: --answer

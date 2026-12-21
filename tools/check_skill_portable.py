@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / ".agents" / "skills" / "eda-engineer"
 COPY = ROOT / ".claude" / "skills" / "eda-engineer"
-REFERENCES = ("pipeline.md", "answers.md", "without-cli.md")
+REFERENCES = ("pipeline.md", "answers.md", "without-cli.md", "design-file.md")
 MAX_SKILL_LINES = 250
 MAX_DESCRIPTION = 1024
 TOP_BLOCK_LINES = 40
@@ -83,12 +83,13 @@ def main() -> int:
             fail("I6", f"{p.name}: absolute or ~/.claude path")
         if p.name != "SKILL.md" and "references/" in body:
             fail("I7", f"{p.name}: a reference links another reference (one level only)")
-        in_fence = False
+        in_fence, data_fence = False, False
         for n, ln in enumerate(body.splitlines(), 1):
             if ln.strip().startswith("```"):
                 in_fence = not in_fence
+                data_fence = in_fence and ln.strip()[3:].strip().lower() == "json"  # a design file is data, not a command
                 continue
-            if in_fence and ln.strip() and not ln.startswith(" ") and not ln.strip().startswith(COMMAND_PREFIXES):
+            if in_fence and not data_fence and ln.strip() and not ln.startswith(" ") and not ln.strip().startswith(COMMAND_PREFIXES):
                 fail("I5", f"{p.name}:{n}: command line outside the allow list: {ln.strip()[:80]}")
     if len(lines) > MAX_SKILL_LINES:
         fail("I7", f"SKILL.md has {len(lines)} lines > {MAX_SKILL_LINES}")

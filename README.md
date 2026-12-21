@@ -45,7 +45,8 @@ python <skill>/scripts/deliver.py ./divider --lang en                       # tw
 
 ## Description
 
-- Requirements to KiCad project in one confirmed step: templates or a design file (`ai-eda run --design FILE.json`), shown as a table you confirm before anything enters the design.
+- Requirements to KiCad project in one confirmed step: the agent designs the circuit itself as a design file (`ai-eda run --design FILE.json`), or uses a template where one fits the whole request; either is shown as a table you confirm before anything enters the design.
+- The schematic drawing policy stays yours: the skill never sets `topology.schematic_layout`, so the sheet is drawn by the tool's default or your own choice.
 - Purchasable part values: resistors, capacitors and inductors placed at IEC 60063 E-series values, and the circuit judged with them.
 - Simulation with ngspice against stated expectations; waveforms in the reports.
 - ERC and DRC from `kicad-cli`, never from the model.
@@ -68,6 +69,7 @@ python <skill>/scripts/deliver.py ./divider --lang en                       # tw
 - [SKILL.md](.agents/skills/eda-engineer/SKILL.md) - what the agent may and may not do, the happy path
 - [references/pipeline.md](.agents/skills/eda-engineer/references/pipeline.md) - stages, statuses, exit codes, external actions
 - [references/answers.md](.agents/skills/eda-engineer/references/answers.md) - answer keys for `--answer`
+- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - the design file the agent writes: a complete measured example and the rules the tool enforces
 - [references/without-cli.md](.agents/skills/eda-engineer/references/without-cli.md) - what to do without the CLI
 - [scripts/deliver.py](.agents/skills/eda-engineer/scripts/deliver.py) - reports and zip at the end of a run
 
@@ -76,7 +78,7 @@ python <skill>/scripts/deliver.py ./divider --lang en                       # tw
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - portability checks (`--sync` refreshes the `.claude` copy)
 - [tools/check_report.py](tools/check_report.py) - checks that a report has the promised section titles
 - [tests/](tests/) - tests of the tools and of `deliver.py` (`python -m unittest discover -s tests`, stdlib only; `pytest` works too)
-- [tests/test_contract.py](tests/test_contract.py) - the skill's facts (external actions, stages, LLM providers, confirmation words, subcommands, flags, templates, the figure titles `deliver.py` reuses) against an AI EDA Engineer checkout: `AI_EDA_ENGINEER_SRC=<checkout> python -m unittest tests.test_contract`
+- [tests/test_contract.py](tests/test_contract.py) - the skill's facts (external actions, stages, LLM providers, confirmation words, subcommands, flags, templates, the design-file example's keys, reductions and devices, the figure titles `deliver.py` reuses) against an AI EDA Engineer checkout: `AI_EDA_ENGINEER_SRC=<checkout> python -m unittest tests.test_contract`
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: the tests on Python 3.8 to 3.13 (Linux) and 3.12 (Windows, macOS), and the contract tests against the reference commit named in `references/pipeline.md`
 
 ## Contributing

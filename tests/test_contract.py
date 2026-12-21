@@ -46,6 +46,38 @@ def set_literal(path: Path, name: str) -> set[str]:
     return set(re.findall(r'"([^"]*)"', m.group(1)))
 
 
+def design_example() -> dict:
+    """The complete design file of references/design-file.md (its one ```json block)."""
+    import json
+    text = read(SKILL / "references" / "design-file.md")
+    blocks = re.findall(r"```json\n(.*?)```", text, re.S)
+    if len(blocks) != 1:
+        raise AssertionError(f"design-file.md holds {len(blocks)} json blocks, expected 1")
+    return json.loads(blocks[0])
+
+
+def keys_of(value: object) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in keys_of(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in keys_of(v)}
+    return set()
+
+
+class DesignFileReference(unittest.TestCase):
+    """What holds without a reference checkout: the example is a file, and it leaves the drawing policy alone."""
+
+    def test_the_example_is_json_in_the_format(self) -> None:
+        example = design_example()
+        self.assertEqual(example["format"], "ai-eda-design/1")
+        self.assertTrue(example["components"] and example["nets"])
+
+    def test_the_example_sets_no_schematic_layout(self) -> None:
+        self.assertNotIn("schematic_layout", keys_of(design_example()))
+        self.assertIn("never write `topology.schematic_layout`", read(SKILL / "references" / "design-file.md"))
+        self.assertIn("Never write `topology.schematic_layout`", read(SKILL / "SKILL.md"))
+
+
 @unittest.skipIf(SRC is None, "AI_EDA_ENGINEER_SRC is not set: no reference checkout to compare with")
 class SkillMatchesTheReferenceSource(unittest.TestCase):
     def test_external_actions_are_the_tools_enum(self) -> None:
@@ -133,6 +165,38 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
             with self.subTest(title):
                 self.assertIn(title, report)
 
+
+    def test_every_key_of_the_design_file_example_is_a_field_of_the_format(self) -> None:
+        source = read(SRC / "ai_eda" / "design" / "design_file.py")
+        fields = set(re.findall(r"^    ([a-z_]+): ", source, re.M))
+        self.assertIn("serves_requirements", fields)
+        self.assertEqual(sorted(keys_of(design_example()) - fields - {"params"} - set(self._param_names())), [])
+
+    def _param_names(self) -> list[str]:
+        """Analysis and stimulus params are ngspice's own names, not fields of the format."""
+        example = design_example()
+        sim = example.get("simulation") or {}
+        return [k for x in [*sim.get("analyses", []), *sim.get("stimuli", [])] for k in (x.get("params") or {})]
+
+    def test_the_reductions_and_devices_named_are_the_tools(self) -> None:
+        text = read(SKILL / "references" / "design-file.md")
+        source = read(SRC / "ai_eda" / "ir" / "simulation.py")
+
+        def members(cls: str) -> set[str]:
+            body = source[source.index(f"class {cls}("):]
+            body = body[: body.index("\nclass ", 1)]
+            return set(re.findall(r'^    [A-Z_]+ = "([A-Za-z_]+)"', body, re.M))
+
+        line = text[text.index("- `reduce`:"):].split("\n- ", 1)[0]
+        named = set(re.findall(r"`([a-z_]+)`", line)) - {"reduce", "bound", "at_most", "at_least"}
+        self.assertEqual(sorted(named), sorted(members("Reduce")))
+        line = text[text.index("- `spice.device` is"):].split(". ", 1)[0]
+        devices = set(re.findall(r"\b([A-Z])\b", line))
+        self.assertEqual(sorted(devices | {"S"}), sorted(members("SpiceDevice")))  # S: simulation elements only
+
+    def test_the_layout_policy_the_skill_leaves_alone_still_exists(self) -> None:
+        self.assertIn("schematic_layout", read(SRC / "ai_eda" / "ir" / "topology.py"))
+        self.assertIn("schematic.layout", read(SRC / "docs" / "SCHEMATIC_LAYOUT.md"))
 
 if __name__ == "__main__":
     unittest.main()

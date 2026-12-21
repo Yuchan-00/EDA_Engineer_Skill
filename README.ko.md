@@ -44,7 +44,8 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 
 ## 설명
 
-- 요구사항에서 KiCad 프로젝트까지, 확인 한 번: 템플릿 또는 설계 파일(`ai-eda run --design FILE.json`)을 표로 보여 주고, 확인하기 전에는 설계에 아무것도 넣지 않습니다.
+- 요구사항에서 KiCad 프로젝트까지, 확인 한 번: 에이전트가 회로를 직접 설계해 설계 파일(`ai-eda run --design FILE.json`)로 쓰고, 요청 전체에 맞는 템플릿이 있을 때만 템플릿을 씁니다. 어느 쪽이든 표로 보여 주고, 확인하기 전에는 설계에 아무것도 넣지 않습니다.
+- 회로도 그리는 방식은 사용자의 것: 스킬은 `topology.schematic_layout`을 쓰지 않으므로 시트는 도구의 기본값이나 사용자가 고른 방식대로 그려집니다.
 - 살 수 있는 부품값: 저항·커패시터·인덕터는 IEC 60063 E 계열 값으로 놓고 그 값으로 회로를 판정합니다.
 - 기대값을 적은 ngspice 시뮬레이션, 보고서에 파형.
 - ERC와 DRC는 모델이 아니라 `kicad-cli`가 판정합니다.
@@ -67,6 +68,7 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 - [SKILL.md](.agents/skills/eda-engineer/SKILL.md) - 에이전트가 할 수 있는 것과 없는 것, 기본 흐름
 - [references/pipeline.md](.agents/skills/eda-engineer/references/pipeline.md) - 단계, 상태, 종료 코드, 외부 행위
 - [references/answers.md](.agents/skills/eda-engineer/references/answers.md) - `--answer` 답변 키
+- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - 에이전트가 쓰는 설계 파일: 실측한 완전한 예제와 도구가 강제하는 규칙
 - [references/without-cli.md](.agents/skills/eda-engineer/references/without-cli.md) - CLI 없이 할 일
 - [scripts/deliver.py](.agents/skills/eda-engineer/scripts/deliver.py) - 실행 끝의 보고서와 zip
 
@@ -75,7 +77,7 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - 이식성 검사(`--sync`가 `.claude` 사본을 맞춤)
 - [tools/check_report.py](tools/check_report.py) - 보고서에 약속한 절 제목이 있는지 검사
 - [tests/](tests/) - 도구와 `deliver.py`의 테스트(`python -m unittest discover -s tests`, 표준 라이브러리만; `pytest`도 됨)
-- [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, `deliver.py`가 다시 쓰는 그림 제목)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
+- [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, 설계 파일 예제의 키·리덕션·소자, `deliver.py`가 다시 쓰는 그림 제목)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: Python 3.8~3.13(Linux)과 3.12(Windows, macOS)에서 테스트, `references/pipeline.md`에 적힌 참고 시스템 커밋과의 대조 테스트
 
 ## 기여
