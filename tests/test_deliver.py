@@ -388,6 +388,66 @@ class DeliverTest(unittest.TestCase):
             self.assertIn("read deliverables/주요결과_보고서.html, its last section", readme)  # no PDF was written: the README names the file that is there
             self.assertIn("absolute folder paths", readme)
 
+    def test_a_project_id_that_is_a_path_is_refused_before_anything_is_written(self) -> None:
+        for bad in ("../outside", "a/b", "..", "c:x"):
+            with tempfile.TemporaryDirectory() as tmp:
+                project = make_project(Path(tmp))
+                (Path(tmp) / "outside.kicad_pcb").write_text("x", encoding="utf-8")  # what "../outside" would point at
+                ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+                ir["project"]["id"] = bad
+                (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+                done = run(str(project), "--no-pdf")
+                self.assertEqual(done.returncode, 2, bad)
+                self.assertIn("not a single plain name", done.stderr)
+                self.assertFalse((project / "deliverables").exists(), bad)
+
+    def test_other_files_in_deliverables_are_neither_deleted_nor_packaged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp))
+            out = project / "deliverables"
+            out.mkdir()
+            mine = (out / "my_notes.html", out / "quote_from_fab.pdf")
+            for p in mine:
+                p.write_text("the user's own file", encoding="utf-8")
+            (out / "summary_report.html").write_text("an English report of an earlier call", encoding="utf-8")
+            self.assertEqual(run(str(project), "--no-pdf").returncode, 0)
+            for p in mine:
+                self.assertTrue(p.exists(), p.name)
+            self.assertFalse((out / "summary_report.html").exists())  # this script's own report of the other language is replaced
+            with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
+                names = z.namelist()
+            self.assertIn("demo/deliverables/주요결과_보고서.html", names)
+            self.assertFalse([n for n in names if "my_notes" in n or "quote_from_fab" in n])
+
+    def test_a_record_that_spells_the_project_folder_another_way_is_still_inside(self) -> None:
+        """A Windows 8.3 short name or macOS /var for /private/var: here a symlinked parent, the same folder by another name."""
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            real.mkdir()
+            alias = Path(tmp) / "alias"
+            try:
+                alias.symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("no symlinks on this system")
+            project = make_project(real)
+            spelled = str(alias / "demo" / "evidence" / "measurement.txt")
+            (project / "evidence").mkdir()
+            (project / "evidence" / "measurement.txt").write_text("measured", encoding="utf-8")
+            ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+            ir["validation"]["results"].append({"check_id": "x", "status": "PASS", "evidence": [{"path": spelled}]})
+            (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+            index, selected = deliver.delivery_index(project, "demo", [])
+            rows = [r for r in index["references"] if r["reference"] == spelled]
+            self.assertEqual([r["outcome"] for r in rows], ["included"])
+            self.assertEqual(rows[0]["package_path"], "demo/evidence/measurement.txt")
+            self.assertIn("demo/evidence/measurement.txt", selected)
+
+    def test_os_errors_are_explained_by_their_kind(self) -> None:
+        import errno
+        self.assertIn("disk is full", deliver.os_error_message(OSError(errno.ENOSPC, "No space left", "x.zip")))
+        self.assertIn("permission denied", deliver.os_error_message(PermissionError(errno.EACCES, "denied", "x.zip")))
+        self.assertIn("Input/output error", deliver.os_error_message(OSError(errno.EIO, "Input/output error", "x.zip")))
+
 
 if __name__ == "__main__":
     unittest.main()

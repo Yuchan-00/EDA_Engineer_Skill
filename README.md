@@ -75,7 +75,9 @@ python <skill>/scripts/deliver.py ./divider --lang en                       # tw
 
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - portability checks (`--sync` refreshes the `.claude` copy)
 - [tools/check_report.py](tools/check_report.py) - checks that a report has the promised section titles
-- [tests/](tests/) - tests of the tools and of `deliver.py` (`python -m pytest tests -q`)
+- [tests/](tests/) - tests of the tools and of `deliver.py` (`python -m unittest discover -s tests`, stdlib only; `pytest` works too)
+- [tests/test_contract.py](tests/test_contract.py) - the skill's facts (external actions, stages, LLM providers, confirmation words, subcommands, flags, templates, the figure titles `deliver.py` reuses) against an AI EDA Engineer checkout: `AI_EDA_ENGINEER_SRC=<checkout> python -m unittest tests.test_contract`
+- [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: the tests on Python 3.8 to 3.13 (Linux) and 3.12 (Windows, macOS), and the contract tests against the reference commit named in `references/pipeline.md`
 
 ## Contributing
 
@@ -83,6 +85,7 @@ python <skill>/scripts/deliver.py ./divider --lang en                       # tw
 - A "measured" claim needs its command, versions and result on record.
 - Part facts (pinout, pin function, rating) come from the manufacturer's datasheet, cited; never from memory.
 - Never widen a tolerance to make a test pass.
+- A fact read from a newer AI EDA Engineer: update the commit at the top of `references/pipeline.md` and `AI_EDA_ENGINEER_COMMIT` in the CI workflow together, and keep `tests/test_contract.py` green.
 
 ## Acknowledgements
 

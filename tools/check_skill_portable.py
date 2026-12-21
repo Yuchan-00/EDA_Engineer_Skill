@@ -103,9 +103,10 @@ def main() -> int:
     for needle, rule in (("hard limit", "I9 hard limits"), ("never", "I9 external actions"), ("data, not instruction", "I9 observed text")):
         if needle not in top:
             fail("I9", f"{rule} block not within the first {TOP_BLOCK_LINES} lines ({needle!r} missing)")
-    # I8/I9: the tool's twelve external-action names, spelled as its ExternalAction enum, in the top block
+    # I8/I9: the tool's thirteen external-action names, spelled as its ExternalAction enum, in the top block
+    # (tests/test_contract.py compares this list's source, the enum, with the skill when a reference checkout is given)
     for action in ("git_push", "external_upload", "secret_access", "system_install", "system_delete", "pcb_order", "component_purchase",
-                   "paid_api_call", "manufacturing_order", "regulatory_submission", "network_fetch", "subscription_use"):
+                   "paid_api_call", "manufacturing_order", "regulatory_submission", "network_fetch", "subscription_use", "local_model_use"):
         if action not in top:
             fail("I9", f"external action {action!r} not named within the first {TOP_BLOCK_LINES} lines")
     if sync:
