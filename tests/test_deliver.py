@@ -315,7 +315,22 @@ class DeliverTest(unittest.TestCase):
                            "demo/reports/01_이론_보고서.html", "demo/deliverables/주요결과_보고서.html", "demo/deliverables/상세_보고서.html", "demo/ir.json"):
                 self.assertIn(wanted, names)
             self.assertIn("drc                      FAIL", readme)
-            self.assertIn("nothing here is a release approval", readme)
+            for sentence in ("제작 승인이 아닙니다", "Excel", "KiCad 10으로 여십시오: demo.kicad_pro", "deliverables/주요결과_보고서.html의 마지막 절", "폴더 경로가 그대로"):  # in the reports' language too
+                self.assertIn(sentence, readme)
+            self.assertNotRegex(readme, "[{}]")
+
+    def test_a_value_of_the_design_file_is_not_called_the_users_choice(self) -> None:
+        """ai-eda stamps every value of a confirmed design file user_requirement; the bound reports print it as the user's requirement."""
+        for lang, sentence in (("ko", "사용자가 직접 정한 값이라는 뜻은 아닙니다"), ("en", "not that the user chose it")):
+            for note, said in (("design file sha256:" + "0" * 64, 1), ("template divider v0.3", 0), (None, 0)):
+                with self.subTest(lang=lang, note=note), tempfile.TemporaryDirectory() as tmp:
+                    project = make_project(Path(tmp))
+                    ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+                    ir["components"] = [{"ref": "R1"}, {"ref": "R2", "provenance": {"kind": "user_requirement", "note": note}}]
+                    (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+                    self.assertEqual(run(str(project), "--no-pdf", "--lang", lang).returncode, 0)
+                    detail = (project / "deliverables" / (deliver.TEXT[lang]["detail_stem"] + ".html")).read_text(encoding="utf-8")
+                    self.assertEqual(detail.count(sentence), said)
 
     def test_english_reports_replace_the_korean_ones(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -323,6 +338,10 @@ class DeliverTest(unittest.TestCase):
             self.assertEqual(run(str(project), "--no-pdf").returncode, 0)
             done = run(str(project / "ir.json"), "--no-pdf", "--lang", "en")
             self.assertEqual(done.returncode, 0, done.stderr)
+            with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
+                readme = z.read("demo/README.txt").decode("utf-8")
+            for sentence in ("nothing here is a release approval", "bom.csv is UTF-8", "read deliverables/summary_report.html, its last section", "absolute folder paths"):
+                self.assertIn(sentence, readme)
             out = project / "deliverables"
             self.assertEqual(sorted(p.name for p in out.glob("*.html")), ["detailed_report.html", "summary_report.html"])  # the Korean pair of the first call is gone
             summary = (out / "summary_report.html").read_text(encoding="utf-8")
@@ -393,8 +412,7 @@ class DeliverTest(unittest.TestCase):
                 names = z.namelist()
                 readme = z.read("demo/README.txt").decode("utf-8")
             self.assertFalse([n for n in names if n.endswith(".svg")])
-            self.assertIn("read deliverables/주요결과_보고서.html, its last section", readme)  # no PDF was written: the README names the file that is there
-            self.assertIn("absolute folder paths", readme)
+            self.assertIn("deliverables/주요결과_보고서.html의 마지막 절", readme)  # no PDF was written: the README names the file that is there
 
     def test_a_project_id_that_is_a_path_is_refused_before_anything_is_written(self) -> None:
         for bad in ("../outside", "a/b", "..", "c:x"):
@@ -449,6 +467,41 @@ class DeliverTest(unittest.TestCase):
             self.assertEqual([r["outcome"] for r in rows], ["included"])
             self.assertEqual(rows[0]["package_path"], "demo/evidence/measurement.txt")
             self.assertIn("demo/evidence/measurement.txt", selected)
+
+    def test_a_stage_recorded_without_a_message_shows_its_checks_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp))
+            ir = json.loads(json.dumps(IR))
+            ir["validation"]["results"] += [{"check_id": "mfg.capability", "status": "NOT_VERIFIED", "message": text} for text in ("of an earlier run", "6 not proven: min_track_width_mm")]
+            (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+            empty = [*STAGES, {"stage": "manufacturability", "status": "NOT_VERIFIED", "message": ""}, {"stage": "repair", "status": "NOT_VERIFIED", "message": ""}]
+            (project / "pipeline.json").write_text(json.dumps({"state": {"outcomes": empty}}), encoding="utf-8")
+            done = run(str(project), "--no-pdf")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for report in ("주요결과_보고서.html", "상세_보고서.html"):
+                text = (project / "deliverables" / report).read_text(encoding="utf-8")
+                self.assertIn('<td class="k">manufacturability</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td>mfg.capability: 6 not proven: min_track_width_mm</td>', text)
+                self.assertIn('<td class="k">repair</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td></td>', text)  # nothing is made up for another stage
+            self.assertEqual(json.loads((project / "pipeline.json").read_text(encoding="utf-8"))["state"]["outcomes"][-2]["message"], "")  # the record itself stays
+
+    def test_what_makes_a_zip_too_large_to_mail_is_said(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "demo.zip"
+            with zipfile.ZipFile(package, "w") as z:
+                z.writestr("demo/spice/tran/demo.tran.raw", b"x" * 3_000_000)
+                z.writestr("demo/report.html", b"x" * 1_000_000)
+            self.assertEqual(deliver.large_zip_note(package), "")
+            self.assertTrue(deliver.large_zip_note(package, 3_900_000).startswith("The zip has 4 MB, 3 MB of them the simulation's own records (the folder spice/);"))
+            project, said = make_project(Path(tmp)), io.StringIO()
+            with mock.patch.object(deliver, "large_zip_note", return_value="The zip has 78 MB"), contextlib.redirect_stdout(said):
+                self.assertEqual(deliver.main([str(project), "--no-pdf"]), 0)
+            self.assertIn("\nnote: The zip has 78 MB\n", said.getvalue())
+
+    def test_the_summary_sends_nobody_to_the_detailed_report_for_a_waveform(self) -> None:
+        """The pipeline's own reports, which the detailed report binds, draw none when an expectation reads the current of a source."""
+        for lang in ("ko", "en"):
+            for word in ("파형", "waveform"):
+                self.assertNotIn(word, deliver.TEXT[lang]["see_detail"].lower())
 
     def test_os_errors_are_explained_by_their_kind(self) -> None:
         import errno
@@ -656,8 +709,10 @@ class RecordedFilesTest(unittest.TestCase):
             project = self.project(tmp)
             (project / "demo.kicad_pcb").write_text("edited by hand", encoding="utf-8")
             out, reports, readme, index, names = self.deliver(project)
-            _, korean, _, _, _ = self.deliver(project, "ko")
+            _, korean, readme_ko, _, _ = self.deliver(project, "ko")
         self.assertIn("WARNING: FILES CHANGED AFTER THE CHECKS: demo.kicad_pcb.", out)
+        self.assertLess(readme_ko.index("검사한 뒤에 바뀐 파일이 있습니다: demo.kicad_pcb."), readme_ko.index("KiCad 10으로 여십시오"))
+        self.assertNotIn("FILES CHANGED AFTER", readme_ko)  # said once, in the reader's language
         for html in reports:
             self.assertLess(html.index("FILES CHANGED AFTER THE CHECKS: demo.kicad_pcb."), html.index('<section class="contents">'))
         for html in korean:
