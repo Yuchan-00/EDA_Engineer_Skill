@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Yuchan (github.com/Yuchan-00). MIT License with Commons Clause (no selling) - see LICENSE.
 # The skill's checks on every Python deliver.py promises (3.8 or newer), and its facts against the reference
-# system's source at the commit references/pipeline.md names. No KiCad, ngspice or browser is installed here.
+# system's source at the commit references/pipeline.md names. No KiCad, ngspice or ai-eda is installed here.
 name: ci
 
 on:
@@ -33,7 +33,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: portability rules and the byte-identical .claude copy
         run: python tools/check_skill_portable.py
-      - name: tests (stdlib unittest; the contract tests skip without a reference checkout)
+      - name: tests (stdlib unittest; without ai-eda the contract tests and two of the pre-check's skip)
         run: python -m unittest discover -s tests -v
 
   contract:

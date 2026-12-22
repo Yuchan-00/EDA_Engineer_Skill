@@ -35,14 +35,16 @@ cp -r .agents/skills/eda-engineer <your-project>/.agents/skills/
 
 ```bash
 ai-eda new divider --dir ./divider --request "12 V to 5 V unloaded divider"
-ai-eda run ./divider/ir.json --answer application="<용도>" --answer jurisdiction="<판매·사용 지역>" \
+ai-eda run ./divider/ir.json --answer application="<용도>" --answer jurisdiction="<KR, EU 또는 US>" \
   --answer input_voltage="12 V" --answer output_voltage="5 V" --no-pdf      # 설계 표에서 멈춤
 ai-eda run ./divider/ir.json --answer confirm_design=yes --no-pdf            # 사용자가 확인한 뒤에만
 ai-eda stage-reports ./divider/ir.json && ai-eda report ./divider/ir.json
 python <skill>/scripts/deliver.py ./divider --lang ko                       # PDF 보고서 두 개 + zip 하나
 ```
 
-회로의 용도와 판매·사용 지역은 에이전트가 사용자에게 묻습니다. 대신 채우지 않습니다.
+회로의 용도와 판매·사용 지역은 에이전트가 사용자에게 묻습니다. 대신 채우지 않습니다. 에이전트가 직접 설계한 회로는 먼저
+[scripts/precheck.py](.agents/skills/eda-engineer/scripts/precheck.py)로 점검합니다. 같은 시뮬레이션, ERC, DRC를 임시 폴더에서
+돌려, 설계 표를 보여 드리기 전에 잘못을 고칩니다.
 
 ## 예상 결과와 한계
 
@@ -50,12 +52,13 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 - RELEASE는 어떤 설계에서도 `not releasable`입니다. 이 시스템은 규제 적합성을 판정하지 않습니다. zip은 직접 검토할 자료이지 주문 승인이 아닙니다.
 - 부품 번호를 직접 고르지 않으면 BOM에 제조사 부품 번호가 없습니다.
 - 시뮬레이션 PASS는 목표값과 비교한 결과입니다. 목표값은 대부분 에이전트가 정하며, 부품 공칭값과 한 온도에서만 봅니다. 일반 모델을 쓰면 회로 구조가 동작한다는 뜻이지 고른 부품의 성능이 확인된 것은 아닙니다.
-- 에이전트가 설계하는 회로에는 유닛이 하나인 KiCad 심볼만 쓸 수 있습니다(이중·사중 연산증폭기 불가). 만든 뒤에 회로를 바꾸려면 새 프로젝트를 만들고 다시 확인해야 합니다.
-- 주문하기 전에 다이오드, 트랜지스터, IC의 핀 배치를 데이터시트와 직접 비교하세요. 어느 단계도 대신 확인하지 않습니다.
+- 에이전트가 설계하는 회로에는 유닛이 하나이고 미연결(NC) 핀이 없는 KiCad 심볼만 쓸 수 있습니다(이중·사중 연산증폭기와 일부 레귤레이터 불가). 만든 뒤에 회로를 바꾸려면 새 프로젝트를 만들고 다시 확인해야 합니다.
+- IC가 있는 보드는 작은 부품을 해당 IC 가까이에 놓고, 4 cm² 이상이면 M3 고정 구멍 네 개(H1~H4)를 넣습니다. 만든 뒤의 부품 위치는 사용자가 KiCad에서 직접 옮기는 것 말고는 바꿀 수 없습니다.
+- 주문하기 전에 다이오드, 트랜지스터, IC의 핀 배치를 데이터시트와 직접 비교하세요. 어느 단계도 대신 확인하지 않습니다. 데이터시트가 없으면 에이전트는 KiCad 라이브러리의 핀 번호로 설계하고 그 사실을 알립니다.
 
 ## 설명
 
-- 요구사항에서 KiCad 프로젝트까지, 확인 한 번: 에이전트가 회로를 직접 설계해 설계 파일(`ai-eda run --design FILE.json`)로 쓰고, 요청 전체에 맞는 템플릿이 있을 때만 템플릿을 씁니다. 어느 쪽이든 표로 보여 주고, 확인하기 전에는 설계에 아무것도 넣지 않습니다.
+- 요구사항에서 KiCad 프로젝트까지, 확인 한 번: 에이전트가 회로를 직접 설계해 설계 파일(`ai-eda run --design FILE.json`)로 쓰고, 요청 전체에 맞는 템플릿이 있을 때만 템플릿을 씁니다. 어느 쪽이든 표로 보여 주고, 확인하기 전에는 설계에 아무것도 넣지 않습니다. 설계 파일은 그 표를 보여 주기 전에 시뮬레이션과 검사를 거칩니다.
 - 회로도 그리는 방식은 사용자의 것: 스킬은 `topology.schematic_layout`을 쓰지 않으므로 시트는 도구의 기본값이나 사용자가 고른 방식대로 그려집니다.
 - 살 수 있는 부품값: 저항·커패시터·인덕터는 IEC 60063 E 계열 값으로 놓고 그 값으로 회로를 판정합니다.
 - 기대값을 적은 ngspice 시뮬레이션, 보고서에 파형.
@@ -79,16 +82,17 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 - [SKILL.md](.agents/skills/eda-engineer/SKILL.md) - 에이전트가 할 수 있는 것과 없는 것, 기본 흐름
 - [references/pipeline.md](.agents/skills/eda-engineer/references/pipeline.md) - 단계, 상태, 종료 코드, 외부 행위
 - [references/answers.md](.agents/skills/eda-engineer/references/answers.md) - `--answer` 답변 키
-- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - 에이전트가 쓰는 설계 파일: 실측한 완전한 예제, 핀 순서, 시뮬레이션 문법, 자체 점검표
+- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - 에이전트가 쓰는 설계 파일: 사전 점검, 실측한 완전한 예제, 핀 순서, 시뮬레이션 문법, 부품 배치
 - [references/without-cli.md](.agents/skills/eda-engineer/references/without-cli.md) - CLI 없이 할 일
+- [scripts/precheck.py](.agents/skills/eda-engineer/scripts/precheck.py) - 사용자가 확인하기 전에 설계 파일을 시뮬레이션, ERC, DRC로 점검
 - [scripts/deliver.py](.agents/skills/eda-engineer/scripts/deliver.py) - 실행 끝의 보고서와 zip
 
 #### 도구
 
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - 이식성 검사(`--sync`가 `.claude` 사본을 맞춤)
 - [tools/check_report.py](tools/check_report.py) - 보고서에 약속한 절 제목이 있는지 검사
-- [tests/](tests/) - 도구와 `deliver.py`의 테스트(`python -m unittest discover -s tests`, 표준 라이브러리만; `pytest`도 됨)
-- [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, 설계 파일 예제의 키와 신호원·해석·리덕션 파라미터 표, 소자, `deliver.py`가 다시 쓰는 그림 제목)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
+- [tests/](tests/) - 도구, `deliver.py`, `precheck.py`의 테스트(`python -m unittest discover -s tests`, 표준 라이브러리만; `pytest`도 됨). 실제 설계로 사전 점검을 돌리는 테스트 두 개는 `ai-eda`가 설치되지 않은 곳(CI 포함)에서는 건너뜁니다
+- [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, 설계 파일 예제의 키와 신호원·해석·리덕션 파라미터 표, 소자, `deliver.py`가 다시 쓰는 그림 제목, `precheck.py`가 부르는 것)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: Python 3.8~3.13(Linux)과 3.12(Windows, macOS)에서 테스트, `references/pipeline.md`에 적힌 참고 시스템 커밋과의 대조 테스트
 
 ## 기여

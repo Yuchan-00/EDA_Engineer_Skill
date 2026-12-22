@@ -50,7 +50,8 @@ crystal_frequency, mcu_clock, f_clk, fclk), max_voltage_drop (V; on_voltage_drop
 switch_drop), bus_capacitance (F; line_capacitance, c_bus, c_b, cb), bus_rise_time (s; rise_time, t_rise,
 t_r, tr), carrier_frequency (Hz; rf_frequency, f_carrier, tx_frequency), modulation (categorical: `fm` for
 the radio boards; modulation_type, emission_mode), radio_build (categorical: exactly one build name),
-pcb_layers (2 or 4; default 2; layer_count). Radio-only keys the KR447 builds read when stated: tx_power,
+pcb_layers (2 or 4; default 2; layer_count), pcb_material (fr4, rogers_ro4350b, polyimide_flex, aluminium_ims; both for
+templates only, not with a design file). Radio-only keys the KR447 builds read when stated: tx_power,
 erp, eirp (W), frequency_deviation, audio_bandwidth, channel_spacing, occupied_bandwidth (Hz),
 frequency_tolerance (ppm), rx_sensitivity (dBm), antenna_impedance (ohm), antenna_gain (dBi), link_range (m),
 tx_timeout (s).
@@ -65,7 +66,9 @@ re-asks); `confirm_parts=yes|no` (candidate-parts table; this, the facts table a
 exist only with `--llm`); `confirm_facts=yes|no`;
 `datasheet_facts_file=<json>`; `extract_datasheet_facts=yes` (billed); `accept_regulations=id1,id2`,
 `reject_regulations=id3`, `propose_regulations=yes` (billed); `pcb.placement=skip`, `pcb.routing=skip`,
-`pcb.routing=partial`, `pcb.silkscreen=skip`, `pcb.placement_policy=functional`, `pcb.corners=arc|miter45|orthogonal`.
+`pcb.routing=partial`, `pcb.silkscreen=skip`, `pcb.placement_policy=functional` (small parts at the IC they belong to
+instead of a grid in reference order; only before the board is built, see "The board" in the design-file reference),
+`pcb.corners=arc|miter45|orthogonal`.
 
 Accepted confirmations (case-folded, trailing punctuation stripped): yes, y, yep, yeah, yes please, ok, okay,
 confirm, confirmed, correct, 네, 예, 응, 확인, 확인합니다, 맞습니다, 맞아요, 맞음, 좋아요, 승인, also with filler words
@@ -78,13 +81,25 @@ accompany it.
 
 ## Baseline checklist and regulatory scope
 
-The first run asks `application` and `jurisdiction` (required; the user's to state, never invented: a later answer to a
-stored key does not replace it, measured, and the run still exits 0); optional: `operating_temperature`,
-`protection`. Regulatory scope answers (optional, recorded under category regulatory): `mains_powered`
-(yes/no), `highest_rated_voltage` (e.g. `'12 V DC'`; EU/KR), `evaluation_kit` (yes/no, EU), `radio` (yes/no),
-`finished_apparatus` (yes/no, EU), `digital_device` (yes/no, US/KR), `kr_licence_free_class` (yes/no, KR),
-`intended_use` (free text; falls back to `application`). These decide applicability only; compliance is
-never assessed.
+The first run asks `application` and `jurisdiction` (required; the user's to state, never invented). `jurisdiction` takes
+the codes `KR`, `EU`, `US` (several: `KR,EU`); another spelling is stored, but the tool has no regulations for it. A stored
+`jurisdiction` cannot be replaced or left out. Typing `application` again replaces it (measured); type `intended_use` with
+it, because the regulatory record keeps the first text until that key is answered. Any other stored key keeps its first
+value, and the run still exits 0: to correct a circuit requirement, `--answer leave_out=<key>` in one run and the new value
+in the next.
+
+Optional: `operating_temperature`, `protection`; ask, but type one only when the circuit serves it: it becomes a design
+requirement, and an unserved one FAILs the review until the user agrees to `--answer leave_out=<key>` (this answer works
+after the build too).
+
+Regulatory scope answers (optional, recorded under category regulatory): `mains_powered` (yes/no),
+`highest_rated_voltage` (e.g. `'12 V DC'`; EU/KR), `evaluation_kit` (yes/no, EU), `radio` (yes/no), `finished_apparatus`
+(yes/no, EU), `digital_device` (yes/no, US/KR), `kr_licence_free_class` (yes/no, KR: ask it only for a radio; it means the
+licence-free 447 MHz walkie-talkie class, no other licence-free radio), `intended_use` (free text; falls back to
+`application`). Offer the ones that fit the device once, before the first run, and leave the rest undecided: the tool
+prints them all under `OPTIONAL QUESTIONS`. Settle them before you type them: a second answer to the same key changes the
+regulatory decision, while the requirement row and the reports keep the first (measured), and `leave_out` is refused for
+them; only a new project puts it right. These answers decide applicability only; compliance is never assessed.
 
 ## Other inputs the tool reads
 

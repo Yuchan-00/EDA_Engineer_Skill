@@ -47,7 +47,7 @@ An empty set of results aggregates to NOT_VERIFIED ("absence of evidence is not 
 without a `tool` is an opinion; RELEASE rejects a PASS opinion. UNRESOLVED is a measurement that could not
 be judged: its bias bracket or sweep-interpolation bracket straddles the limit (the message names the
 remedy: a lower tran step, a faster carrier, whole periods, a sweep point at `at`, or a wider tolerance), no
-usable tolerance, a one-sided bound given beside a tolerance, or a review check that raised.
+usable tolerance, or a review check that raised.
 
 ## Repair categories (`details.repair` on a FAIL)
 

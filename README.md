@@ -36,14 +36,16 @@ Then ask in plain words - "design a 12 V to 5 V divider", "회로 설계해 줘"
 
 ```bash
 ai-eda new divider --dir ./divider --request "12 V to 5 V unloaded divider"
-ai-eda run ./divider/ir.json --answer application="<your use>" --answer jurisdiction="<where it is sold or used>" \
+ai-eda run ./divider/ir.json --answer application="<your use>" --answer jurisdiction="<KR, EU or US>" \
   --answer input_voltage="12 V" --answer output_voltage="5 V" --no-pdf      # stops at the design table
 ai-eda run ./divider/ir.json --answer confirm_design=yes --no-pdf            # only after you confirm it
 ai-eda stage-reports ./divider/ir.json && ai-eda report ./divider/ir.json
 python <skill>/scripts/deliver.py ./divider --lang en                       # two PDF reports + one zip
 ```
 
-The agent asks you what the circuit is for and where it will be sold or used; it does not fill these in for you.
+The agent asks you what the circuit is for and where it will be sold or used; it does not fill these in for you. A circuit
+it designs itself goes through [scripts/precheck.py](.agents/skills/eda-engineer/scripts/precheck.py) first: the same
+simulation, ERC and DRC in a temporary folder, so that mistakes are corrected before you are shown the table.
 
 ## What to expect
 
@@ -51,12 +53,13 @@ The agent asks you what the circuit is for and where it will be sold or used; it
 - RELEASE stays `not releasable` on every design: the system never assesses regulatory compliance. The zip is material for your own review, not an approval to order.
 - The BOM has no manufacturer part numbers unless you choose them.
 - A simulation PASS is against target values, most of them chosen by the agent, at nominal part values and one temperature. With a generic model it shows that the topology works, not that the chosen part does.
-- Each part of a circuit the agent designs needs a one-unit KiCad symbol (no dual or quad op-amps), and a circuit changed after the build is a new project with a new confirmation.
-- Check the pinout of every diode, transistor and IC against its datasheet before ordering: no stage does it for you.
+- Each part of a circuit the agent designs needs a one-unit KiCad symbol without a not-connected pin (no dual or quad op-amps, not every regulator), and a circuit changed after the build is a new project with a new confirmation.
+- A board with an IC is laid out with its small parts near the IC they belong to and, from 4 cm² on, with four M3 mounting holes (H1 to H4). The parts' positions cannot be changed after the build, except by you in KiCad.
+- Check the pinout of every diode, transistor and IC against its datasheet before ordering: no stage does it for you. Without a datasheet the agent works with the KiCad library's pin numbers and says so.
 
 ## Description
 
-- Requirements to KiCad project in one confirmed step: the agent designs the circuit itself as a design file (`ai-eda run --design FILE.json`), or uses a template where one fits the whole request; either is shown as a table you confirm before anything enters the design.
+- Requirements to KiCad project in one confirmed step: the agent designs the circuit itself as a design file (`ai-eda run --design FILE.json`), or uses a template where one fits the whole request; either is shown as a table you confirm before anything enters the design. A design file is simulated and checked before you see that table.
 - The schematic drawing policy stays yours: the skill never sets `topology.schematic_layout`, so the sheet is drawn by the tool's default or your own choice.
 - Purchasable part values: resistors, capacitors and inductors placed at IEC 60063 E-series values, and the circuit judged with them.
 - Simulation with ngspice against stated expectations; waveforms in the reports.
@@ -80,16 +83,17 @@ The agent asks you what the circuit is for and where it will be sold or used; it
 - [SKILL.md](.agents/skills/eda-engineer/SKILL.md) - what the agent may and may not do, the happy path
 - [references/pipeline.md](.agents/skills/eda-engineer/references/pipeline.md) - stages, statuses, exit codes, external actions
 - [references/answers.md](.agents/skills/eda-engineer/references/answers.md) - answer keys for `--answer`
-- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - the design file the agent writes: a complete measured example, pin order, the simulation grammar and a self-check
+- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - the design file the agent writes: the pre-check, a complete measured example, pin order, the simulation grammar and the placement
 - [references/without-cli.md](.agents/skills/eda-engineer/references/without-cli.md) - what to do without the CLI
+- [scripts/precheck.py](.agents/skills/eda-engineer/scripts/precheck.py) - simulation, ERC and DRC of a design file before you are asked to confirm it
 - [scripts/deliver.py](.agents/skills/eda-engineer/scripts/deliver.py) - reports and zip at the end of a run
 
 #### Tools
 
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - portability checks (`--sync` refreshes the `.claude` copy)
 - [tools/check_report.py](tools/check_report.py) - checks that a report has the promised section titles
-- [tests/](tests/) - tests of the tools and of `deliver.py` (`python -m unittest discover -s tests`, stdlib only; `pytest` works too)
-- [tests/test_contract.py](tests/test_contract.py) - the skill's facts (external actions, stages, LLM providers, confirmation words, subcommands, flags, templates, the design-file example's keys and the tables of stimulus, analysis and reduction parameters, devices, the figure titles `deliver.py` reuses) against an AI EDA Engineer checkout: `AI_EDA_ENGINEER_SRC=<checkout> python -m unittest tests.test_contract`
+- [tests/](tests/) - tests of the tools, of `deliver.py` and of `precheck.py` (`python -m unittest discover -s tests`, stdlib only; `pytest` works too). The two tests that run the pre-check on a real design are skipped without an installed `ai-eda`, as in CI
+- [tests/test_contract.py](tests/test_contract.py) - the skill's facts (external actions, stages, LLM providers, confirmation words, subcommands, flags, templates, the design-file example's keys and the tables of stimulus, analysis and reduction parameters, devices, the figure titles `deliver.py` reuses, what `precheck.py` calls) against an AI EDA Engineer checkout: `AI_EDA_ENGINEER_SRC=<checkout> python -m unittest tests.test_contract`
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: the tests on Python 3.8 to 3.13 (Linux) and 3.12 (Windows, macOS), and the contract tests against the reference commit named in `references/pipeline.md`
 
 ## Contributing

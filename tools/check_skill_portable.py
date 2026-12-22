@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Yuchan (github.com/Yuchan-00). MIT License with Commons Clause (no selling) - see LICENSE.
-"""Portability checks for the eda-engineer skill (PLAN 9.3 rules I1-I9, I11) - stdlib only, exit 1 on the first failing rule.
+"""Portability checks for the eda-engineer skill (rules I1-I9 and I11, G6) - stdlib only, exit 1 on the first failing rule.
 
 Run from the repository root:  python tools/check_skill_portable.py [--sync]
 --sync copies .agents/skills/eda-engineer to .claude/skills/eda-engineer before the byte-identity check (I11).
@@ -21,7 +21,7 @@ MAX_DESCRIPTION = 1024
 TOP_BLOCK_LINES = 40
 ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 #: I5: every fenced command line must start with one of these
-COMMAND_PREFIXES = ("ai-eda", "python -m ai_eda.cli", "<repo>/.venv/Scripts/ai-eda.exe", "<repo>/.venv/bin/ai-eda", "$env:PYTHONUTF8", "export PYTHONUTF8", "kicad-cli", "ngspice", "pytest", "cd ", "#", "python <skill>/scripts/deliver.py")
+COMMAND_PREFIXES = ("ai-eda", "python -m ai_eda.cli", "<repo>/.venv/Scripts/ai-eda.exe", "<repo>/.venv/bin/ai-eda", "$env:PYTHONUTF8", "export PYTHONUTF8", "kicad-cli", "ngspice", "pytest", "cd ", "#", "python <skill>/scripts/deliver.py", "python <skill>/scripts/precheck.py")
 #: I3: host / tool names that must not appear, except on lines the allow list below matches
 HOST_WORDS = re.compile(r"\b(claude|codex|cursor|gemini|copilot|antigravity|Read tool|Grep|Bash tool)\b", re.I)
 HOST_ALLOW = (re.compile(r"--llm\s+\S*claude"), re.compile(r"claude cli", re.I), re.compile(r"^\s*>\s"), re.compile(r"doctor", re.I))
@@ -114,8 +114,9 @@ def main() -> int:
         if COPY.exists():
             shutil.rmtree(COPY)
         shutil.copytree(SRC, COPY, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    if "scripts/deliver.py" in text and not (SRC / "scripts" / "deliver.py").exists():
-        fail("I7", "SKILL.md names scripts/deliver.py, which is missing")
+    for script in sorted({s for p in tree for s in re.findall(r"scripts/(\w+\.py)", p.read_text(encoding="utf-8"))}):
+        if not (SRC / "scripts" / script).exists():
+            fail("I7", f"the skill names scripts/{script}, which is missing")
     if COPY.exists():
         def shipped(base: Path) -> list[Path]:
             return sorted(q.relative_to(base) for q in base.rglob("*") if q.is_file() and "__pycache__" not in q.parts)

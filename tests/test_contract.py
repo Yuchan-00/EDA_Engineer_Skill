@@ -2,8 +2,8 @@
 """The skill's facts against the AI EDA Engineer source they were read from, stdlib only.
 
 Point ``AI_EDA_ENGINEER_SRC`` at a checkout of the reference system (CI checks out the commit named in
-references/pipeline.md); without it every test here is skipped. The source is read as text, never imported, so
-this runs on any Python the other tests run on.
+references/pipeline.md); without it every test here is skipped. The source is read as text and never imported; only
+hash_file_set is compiled and run, so ir/project.py must parse on the running Python.
 
     AI_EDA_ENGINEER_SRC=../AI_EDA_Engineer python -m unittest tests.test_contract -v
 """
@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / ".agents" / "skills" / "eda-engineer"
 DOCS = [SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))]
 DELIVER = SKILL / "scripts" / "deliver.py"
+PRECHECK = SKILL / "scripts" / "precheck.py"
 SRC = Path(os.environ["AI_EDA_ENGINEER_SRC"]).resolve() if os.environ.get("AI_EDA_ENGINEER_SRC") else None
 
 
@@ -130,7 +131,8 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         reference = "\n".join(read(p) for p in [*sorted((SRC / "ai_eda").rglob("*.py")), *sorted(SRC.glob("install.*"))])
         # a flag the tool defines, or one its own help and hints print (the doctor's install hints quote other programs' flags)
         known = set(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", reference))
-        own = {"--lang", "--no-pdf"}  # scripts/deliver.py's own flags
+        own = set(re.findall(r'add_argument\("(--[a-z-]+)"', read(DELIVER) + read(PRECHECK)))  # the flags of the skill's own scripts
+        self.assertGreaterEqual(own, {"--lang", "--pictures"})
         missing = set()
         for line in docs_text().splitlines():
             if "kicad-cli" in line:  # KiCad's own flags
@@ -206,44 +208,55 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         body = re.search(rf"^{name}: [^\n]*= \{{\n(.*?)^\}}", source, re.M | re.S).group(1)
         defined = next(text for text in map(read, sorted((SRC / "ai_eda").rglob("*.py"))) if f"class {enum}(" in text)
         values = dict(re.findall(r'^    ([A-Z_]+) = "([A-Za-z_]+)"', defined[defined.index(f"class {enum}("):].split("\n\n\n", 1)[0], re.M))
-        return {values[key]: re.findall(r'"([a-z0-9_]+)"', rest) for key, rest in re.findall(rf"{enum}\.([A-Z_]+): (.*)", body)}
+        return {values[key]: re.findall(r'"([a-z0-9_]+)"', rest) for key, rest in re.findall(rf"^    {enum}\.([A-Z_]+): (.*?)(?=^    {enum}\.|\Z)", body, re.M | re.S)}
 
-    def _rows(self, header: str) -> dict:
-        """``{first cell: last cell}`` of the table under ``header`` in design-file.md."""
-        text = read(SKILL / "references" / "design-file.md")
-        rows = text[text.index(header):].split("\n\n", 1)[0].splitlines()[2:]
-        cells = [[c.strip() for c in row.strip("|").split(" | ")] for row in rows]
-        return {re.match(r"`?([a-z_, ]+)", c[0]).group(1).strip(): c[-1] for c in cells}
+    def _tuple(self, name: str) -> list:
+        """The names in ``<name>: ... = ("a", "b", ...)`` or ``= frozenset({<enum>.X, ...})`` of ir/simulation.py."""
+        text = re.search(rf"^{name}: [^\n=]*= ([^\n]*)", read(SRC / "ai_eda" / "ir" / "simulation.py"), re.M).group(1)
+        return re.findall(r'"([a-z_]+)"', text) or [n.lower() for n in re.findall(r"Reduce\.([A-Z_]+)", text)]
+
+    def _rows(self, first: str) -> dict:
+        """``{first cell: other cells}`` of the table in design-file.md whose first header cell is ``first``."""
+        table = re.search(rf"^\| {re.escape(first)} \|.*\n\|[-|: ]+\n((?:\|.*\n)+)", read(SKILL / "references" / "design-file.md"), re.M).group(1)
+        cells = [[c.strip() for c in row.strip("|").split(" | ")] for row in table.splitlines()]
+        return {re.match(r"`?([a-z_, ]+)", c[0]).group(1).strip(): c[1:] for c in cells}
 
     def test_stimulus_params(self) -> None:
         tool = self._simulation_table("STIMULUS_PARAMS", "StimulusKind")
-        rows = self._rows("| stimulus `kind` | needs |")
+        rows = self._rows("stimulus `kind`")
         self.assertEqual(sorted(rows), sorted(tool))
         for kind, params in tool.items():
             with self.subTest(kind):
-                if kind == "dc":
-                    self.assertIn("`value`", rows[kind])
-                    continue
-                self.assertEqual(re.findall(r"`([a-z0-9]+)`", rows[kind])[: len(params)], params)
+                required, _, rest = rows[kind][-1].partition(";")
+                named = [n for n in re.findall(r"`([a-z0-9]+)`", required) if n != "params"]
+                self.assertEqual(named, params or ["value"])
+                if kind == "sine":
+                    self.assertEqual(re.findall(r"`([a-z0-9]+)`", rest), self._tuple("SINE_OPTIONAL_PARAMS"))
 
     def test_analysis_params(self) -> None:
         tool = self._simulation_table("ANALYSIS_PARAMS", "SpiceAnalysis")
-        rows = self._rows("| analysis `kind` | params |")
+        optional = self._simulation_table("ANALYSIS_OPTIONAL_PARAMS", "SpiceAnalysis")
+        rows = self._rows("analysis `kind`")
         self.assertEqual(sorted(rows), sorted(tool))
         for kind, params in tool.items():
             with self.subTest(kind):
-                named = set(re.findall(r"`([a-z]+)`", rows[kind])) - {"dec", "oct", "lin"}
-                self.assertEqual(sorted(named), sorted(params))
+                needed, _, rest = (set(re.findall(r"`([a-z]+)`", part)) - {"true", "false"} for part in rows[kind][-1].partition("optional"))
+                self.assertEqual(sorted(rest), sorted(optional[kind]))
+                self.assertEqual(sorted(needed), sorted({*params, *(self._tuple("AC_VARIATIONS") if kind == "ac" else ())} - rest))
 
     def test_reduction_params(self) -> None:
         tool = self._simulation_table("REDUCE_PARAMS", "Reduce")
-        rows = {name.strip(): cell for names, cell in self._rows("| reduction | on |").items() for name in names.split(",")}
+        rows = {name.strip(): cells for names, cells in self._rows("reduction").items() for name in names.split(",")}
         self.assertEqual(sorted(rows), sorted(tool))
         for kind, params in tool.items():
             with self.subTest(kind):
-                named = set(re.findall(r"`([a-z0-9_]+)`", rows[kind])) - {"at"}
-                self.assertEqual(sorted(named), sorted(set(params) - {"ref"}))
-                self.assertEqual("reference" in rows[kind], "ref" in params)
+                on, needs = rows[kind]
+                named = set(re.findall(r"`([a-z0-9_]+)`", needs)) - {"params", "ref", "reference_vector"}
+                self.assertEqual(sorted(named), sorted((set(params) | ({"at"} if kind in ("at", "db_at") else set())) - {"ref"}))
+                self.assertEqual("reference" in needs, "ref" in params)
+                self.assertEqual("optional" in needs, kind in self._tuple("OPTIONAL_WINDOW_REDUCES"))
+                if kind in self._tuple("WINDOW_REDUCES") + self._tuple("OPTIONAL_WINDOW_REDUCES"):
+                    self.assertEqual(on, "tran")
 
     def test_every_object_of_the_example_has_only_the_keys_of_its_model(self) -> None:
         source = read(SRC / "ai_eda" / "design" / "design_file.py")
@@ -280,6 +293,7 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("deliver", DELIVER)
         deliver = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(deliver)
+        self.assertEqual(set(deliver.CHECKED_KINDS) - set(re.findall(r'^    [A-Z_]+ = "([a-z_]+)"', source[source.index("class ArtifactKind("):].split("\n\n\n", 1)[0], re.M)), set())
         with tempfile.TemporaryDirectory() as tmp:
             paths = [Path(tmp) / name for name in ("b.gbr", "a.drl", "보드.gbr")]
             for path in paths:
@@ -289,6 +303,42 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
     def test_the_rawfile_name_deliver_py_reads_is_the_tools(self) -> None:
         self.assertIn('{name}.{kind}.raw', read(DELIVER))
         self.assertIn('workdir / f"{netlist_path.stem}.{analysis.value}.raw"', read(SRC / "ai_eda" / "tools" / "spice" / "runner.py"))
+
+    def test_what_precheck_py_calls_in_the_tool_exists(self) -> None:
+        import ast
+
+        def bound(module: str) -> set[str]:
+            """The names at the top of a module of the source, imported ones included."""
+            path = SRC.joinpath(*module.split("."))
+            names: set[str] = set()
+            for node in ast.parse(read(path / "__init__.py" if path.is_dir() else path.with_suffix(".py"))).body:
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                    names.add(node.name)
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    names |= {(a.asname or a.name).split(".")[0] for a in node.names}
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    names |= {t.id for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(t, ast.Name)}
+            return names
+
+        tree = ast.parse(read(PRECHECK))
+        imports = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("ai_eda")]
+        self.assertGreater(len(imports), 5)
+        for node in imports:
+            self.assertEqual({a.name for a in node.names} - bound(node.module), set(), node.module)
+        used = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "STAGES")
+        stages = re.findall(r'^    ([A-Z_]+) = "', read(SRC / "ai_eda" / "workflow" / "stages.py").split("class Stage(", 1)[1].split("\n\n\n", 1)[0], re.M)
+        self.assertEqual([s for s in stages if s in used], list(used))  # the tool's names, in the tool's order
+        agents, base, orchestrator = (read(SRC / "ai_eda" / p) for p in ("agents/base.py", "design/base.py", "workflow/orchestrator.py"))
+        for field in ("workdir: Path", "tools: dict[str, Any]", "answers: dict[str, str]", "description: str", "target: str", "operation: str", "payload: Any", "rationale: str"):
+            self.assertIn(f"    {field}", agents)
+        self.assertRegex(base, r"(?s)class DesignChange\(.*?    description: str\n    target: str\n    operation: str\n    payload: Any.*?    rationale: str")
+        self.assertIn("    def apply_proposals(ir: CircuitIR, proposals: list[IRProposal]) -> None:", orchestrator)
+        self.assertIn("self.stages: dict[Stage, StageFn] = {", orchestrator)
+        self.assertIn("outcome = self.stages[stage](ir, self.ctx)", orchestrator)
+        self.assertIn("    def latest_by_check(self) -> dict[str, ValidationResult]:", read(SRC / "ai_eda" / "ir" / "validation.py"))
+        cli = read(SRC / "ai_eda" / "cli.py")
+        for key in re.findall(r'"(\w+)": \w+(?:\(\))?[,}]', read(PRECHECK).split("tools={", 1)[1].split("},", 1)[0] + "}"):
+            self.assertIn(f'"{key}"', cli)
 
 
 if __name__ == "__main__":

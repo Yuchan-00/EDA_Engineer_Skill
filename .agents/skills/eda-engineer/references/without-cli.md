@@ -11,7 +11,7 @@ of: `kicad-cli` (KiCad 10 or newer), `KiCad library tables`, `KiCad libraries`, 
 installer per platform (for example `winget install --id KiCad.KiCad -e`, `brew install --cask kicad`,
 `sudo apt install libngspice0 ngspice`).
 
-## 2. Propose, never install
+## 2. Propose; install only by the command the user agreed to
 
 Installing software is `system_install`: tell the user what is missing, quote the doctor's hint, and wait
 for their decision; run it yourself only when they agreed to that very command. If they decline, continue with what exists:
