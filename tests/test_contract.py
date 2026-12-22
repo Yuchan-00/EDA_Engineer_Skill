@@ -339,6 +339,31 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         cli = read(SRC / "ai_eda" / "cli.py")
         for key in re.findall(r'"(\w+)": \w+(?:\(\))?[,}]', read(PRECHECK).split("tools={", 1)[1].split("},", 1)[0] + "}"):
             self.assertIn(f'"{key}"', cli)
+        for path, wanted in {
+            "design/design_file.py": ["def load_design_file(", "    def for_board(self, pcb: PCBDesign | None) -> DesignFilePlan:", '    sha256: str = ""'],
+            "ir/project.py": ["    def load(cls, path: str | Path) -> "],
+            "ir/pcb.py": ["    def placement(self, ref: str) -> Placement | None:", "    outline: BoardOutline | None = None", "    silkscreen: list[SilkText] = ", "    kind: SilkKind = ",
+                          "    component_ref: str | None = None", '    USER = "user"', "    width_mm: float", "    height_mm: float"],
+            "ir/simulation.py": ["    params: dict[str, Traced] = ", "    elements: list[SimElement] = ", "    reference_net: str", "    pin_order: list[str]", "    model_name: str | None", "    model_card: ", "    exclude: bool", "    value: "],
+            "tools/kicad/library.py": ["    def load_footprint(self, ref: LibraryRef) -> FootprintDef:", "    def pad(self, number: str) -> Pad | None:"],
+            "tools/kicad/geometry.py": ["def pad_copper_center(placement: Placement, pad: Pad) -> tuple[float, float]:"],
+        }.items():
+            for text in wanted:
+                self.assertIn(text, read(SRC / "ai_eda" / path), path)
+        self.assertRegex(read(SRC / "ai_eda" / "tools" / "kicad" / "cli.py"), r"def render\(\s*self,\s*pcb: Path,\s*out_png: Path,\s*side: ")
+
+    def test_the_messages_precheck_py_reads_are_the_tools(self) -> None:
+        """What it picks out of a stage's line, spelled as the source spells it: a changed wording would make it silent, not fail."""
+        for path, wanted in {
+            "agents/pcb.py": ['"unrouted: DRC will report', 'f"not placed: ', 'f"not routed: '],
+            "tools/functional_intent.py": [": unassociated"],
+            "tools/placement/functional.py": ['f"constraint not met: '],
+            "tools/silkscreen/place.py": ['"silkscreen title not placed: ', '"silkscreen: pin label(s) skipped (never overlapped): " + "; ".join(f"{label}: {why}"', 'label = f"{comp.ref}.{number} {net}"'],
+            "tools/spice/stage.py": ['CHECK_ID = "spice"', 'f"{CHECK_ID}.{'],
+            "tools/kicad/cli.py": ['"errors": errors,', '"warnings": ', '"other_severity": ', '"kicad.erc"', '"kicad.drc"'],
+        }.items():
+            for text in wanted:
+                self.assertIn(text, read(SRC / "ai_eda" / path), path)
 
 
 if __name__ == "__main__":
