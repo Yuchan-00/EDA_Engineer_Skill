@@ -41,10 +41,11 @@ engineering limits the template states for its own ideal model, not measured lim
 
 ## Input keys and units
 
-Canonical key (unit) and the aliases the tool reads: input_voltage (V; supply_voltage, v_in, vin, dc_input,
-vin_dc, battery_voltage; not vbat), output_voltage (V; v_out, vout), output_current (A; load_current, i_out,
-iout), cutoff_frequency (Hz; corner_frequency, f_c, fc), system_impedance (ohm; rf_port_impedance,
-rf_impedance), led_forward_voltage (V; forward_voltage, v_f, vf), led_forward_current (A; forward_current,
+Type the canonical key, the first name below, also with a design file: the templates read the aliases in brackets too, the
+regulatory rules do not (measured: with `supply_voltage="5 V"` they still ask for `input_voltage`). input_voltage (V;
+supply_voltage, v_in, vin, dc_input, vin_dc, battery_voltage; not vbat), output_voltage (V; v_out, vout), output_current
+(A; load_current, i_out, iout), cutoff_frequency (Hz; corner_frequency, f_c, fc), system_impedance (ohm;
+rf_port_impedance, rf_impedance), led_forward_voltage (V; forward_voltage, v_f, vf), led_forward_current (A; forward_current,
 led_current, i_f, if), oscillation_frequency (Hz; output_frequency, f_osc, fosc), clock_frequency (Hz;
 crystal_frequency, mcu_clock, f_clk, fclk), max_voltage_drop (V; on_voltage_drop, v_ce_sat, vce_sat,
 switch_drop), bus_capacitance (F; line_capacitance, c_bus, c_b, cb), bus_rise_time (s; rise_time, t_rise,
@@ -66,23 +67,31 @@ re-asks); `confirm_parts=yes|no` (candidate-parts table; this, the facts table a
 exist only with `--llm`); `confirm_facts=yes|no`;
 `datasheet_facts_file=<json>`; `extract_datasheet_facts=yes` (billed); `accept_regulations=id1,id2`,
 `reject_regulations=id3`, `propose_regulations=yes` (billed); `pcb.placement=skip`, `pcb.routing=skip`,
-`pcb.routing=partial`, `pcb.silkscreen=skip`, `pcb.placement_policy=functional` (small parts at the IC they belong to
-instead of a grid in reference order; only before the board is built, see "The board" in the design-file reference),
-`pcb.corners=arc|miter45|orthogonal`.
+`pcb.routing=partial`, `pcb.silkscreen=skip`, `pcb.placement_policy=functional` (with a design file only: small parts at
+the IC they belong to instead of a grid in reference order; only before the board is built, see "The board" in the
+design-file reference. Not with a template: none names what belongs where, and the ATmega128 board then stays
+unrouted, measured), `pcb.corners=arc|miter45|orthogonal`.
 
 Accepted confirmations (case-folded, trailing punctuation stripped): yes, y, yep, yeah, yes please, ok, okay,
 confirm, confirmed, correct, 네, 예, 응, 확인, 확인합니다, 맞습니다, 맞아요, 맞음, 좋아요, 승인, also with filler words
 around them (`ok thanks`, `네 감사합니다`); rejections: no, n, nope, cancel, 아니오, 아니요, 아니, 취소, 틀림, 틀렸어요,
-틀렸습니다. "yes, but change X" is neither. A `confirm_design=yes` given
-together with any requirement answer (`application`, a scope answer, `output_current=0 A`) or with
-`confirm_requirements` / `accept_implicit` / `reject_implicit` / `leave_out` is ignored and the table is
-shown again; `confirm_parts`, `confirm_facts`, `datasheet_facts_file`, `*_regulations` and `pcb.*` may
-accompany it.
+틀렸습니다. "yes, but change X" is neither.
+
+A `confirm_design=yes` is ignored, with the reason inside the `architecture` stage message (`confirm_design ignored:
+...`), when
+- any requirement answer (`application`, a scope answer, `output_current=0 A`) or `confirm_requirements` /
+  `accept_implicit` / `reject_implicit` / `leave_out` came in the same run: the table is shown again (`confirm_parts`,
+  `confirm_facts`, `datasheet_facts_file`, `*_regulations` and `pcb.*` may accompany it);
+- the table changed since it was shown, or was never shown;
+- no template matched (`no template to confirm`; `--design FILE` forgotten?), or the template `proposes nothing`;
+- design content is already present: the design is built, and another one is a new project.
+A template that would overwrite existing `ir.parameters` is `not proposed`, and the answer is dropped without that note.
 
 ## Baseline checklist and regulatory scope
 
 The first run asks `application` and `jurisdiction` (required; the user's to state, never invented). `jurisdiction` takes
-the codes `KR`, `EU`, `US` (several: `KR,EU`); another spelling is stored, but the tool has no regulations for it. A stored
+the codes `KR`, `EU`, `US` (several: `KR,EU`). For any other country type its name (`Japan`): it is stored and the run goes
+on, but the tool has no regulation list for it, nor for another spelling of the three ("한국"): tell the user. A stored
 `jurisdiction` cannot be replaced or left out. Typing `application` again replaces it (measured); type `intended_use` with
 it, because the regulatory record keeps the first text until that key is answered. Any other stored key keeps its first
 value, and the run still exits 0: to correct a circuit requirement, `--answer leave_out=<key>` in one run and the new value

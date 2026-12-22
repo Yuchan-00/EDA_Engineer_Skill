@@ -18,15 +18,18 @@ ai-eda run ./hp/ir.json --design ./hp_design.json --answer confirm_design=yes --
 - `application` (what it is for) and `jurisdiction` (where it is sold or used) are the user's to state. Ask for them
   before the first run; never invent one or type a placeholder. `jurisdiction` is typed as the tool's code, not as the
   user said it: `KR`, `EU` or `US`, several as `KR,EU`. Measured: "한국", "Korea" and "한국 (KR)" are stored but match
-  nothing (`no curated candidates for jurisdiction ...`), and a stored one cannot be replaced. For any other country the
-  tool has no regulation list: tell the user.
+  nothing (`no curated candidates for jurisdiction ...`), and a stored one cannot be replaced. For any other country type
+  its name (`Japan`): it is stored and the run goes on, without a regulation list; tell the user.
+- The project's name (`ai-eda new hp`) is in ASCII letters, digits, `-` and `_`: `마이크앰프` and `kim's amp` FAIL the
+  simulation (measured). The user's own words belong in the file's `title`.
 - Every requirement the circuit serves is typed as an answer with its unit (`--answer highpass_cutoff="1 kHz"`); any
   key works, and it becomes the requirement id `req.<key>`. Each one must be named in the `serves_requirements` of a
   part or a net, spelled exactly, or the review FAILs; a misspelled id is not refused.
 - A typed requirement keeps its first value. To correct one before the confirmation: `--answer leave_out=<key>` in one
   run, the new value in the next (both in one run do not work).
 - Give `--design` with the same file on the run that shows the table and on the run that confirms it. Without it the
-  confirming run looks for a template instead and the file is not applied.
+  confirming run looks for a template instead and the file is not applied. The confirming run also needs the `pcb.*`
+  answers of the pre-check: without `pcb.placement_policy` it builds the default board, for good and without a word.
 - The table carries the file's sha256: a file changed after it was shown is shown again. Once a design is applied,
   `--design` is ignored (`design content already present ... nothing proposed`): a changed circuit is a new project
   (`ai-eda new` in another folder), shown and confirmed again, never an edit of `ir.json`.
@@ -35,23 +38,28 @@ ai-eda run ./hp/ir.json --design ./hp_design.json --answer confirm_design=yes --
 
 `ai-eda run` simulates, draws and lays out a design only after the user confirmed it, and never replaces a confirmed one: a
 wrong pin order, limit or time step then costs a new project and a second confirmation. `scripts/precheck.py` runs the
-same stages on the file in a temporary folder (20 to 60 s), confirms nothing and stores nothing. It prints:
+same stages on the file in a temporary folder (20 s to 2 min), confirms nothing and stores nothing. It prints:
 
 | line | meaning |
 |---|---|
 | `--design: ...`, exit 2 | the tool refuses the file: a key, a type, a symbol, footprint or pin that does not exist, a value no part is sold in |
-| `WIRING` | each part's pins: number, the library's name, the net, and what the model takes the pin for |
+| `WIRING` | every part but R, C and L: pin number, the library's name, the net, what the model takes the pin for (`node 3`: the model card only numbers its nodes, its comment lines say what they are); also + and - of a polarised capacitor. A connector or a button is in no simulation: this line is the only look at its wiring |
 | `SPICE`, `ERC`, `DRC` | every expectation with its measured value, every violation with its place |
-| `PLACEMENT` | parts not placed, nets not routed, a part no pin association places |
-| `VALUE` | the `value` text and the simulated `spice.value` differ (the tool never compares them: the wrong part would be ordered) |
-| `OPEN` | a 0 V stimulus joins two nets of the board: simulated as connected, built open, and every check PASSes |
+| `FAIL <check>` | any other check that fails, such as `review.spice_vs_requirements` |
+| `VALUE` | the `value` text and the simulated `spice.value` differ (the tool never compares them: the wrong part would be ordered), or the text is not read as a number: compare them yourself |
+| `OPEN` | something connects two nets in the simulation only, the board has nothing there, and every check PASSes: a 0 V stimulus that joins two nets, a stand-in (a supply, a load, a button's switch) on a net where no part left out of the simulation has a pin, or a pin on another net that the model calls `gnd` |
+| `OPEN?` | to look at, not counted: a net held at 0 V that a connector or another part left out can join to ground (right for an input held low from outside, wrong for a way back that only an ammeter closes), or a stand-in whose nets do not meet at one part left out |
 | `REQUIREMENTS` | ids the file names and no `--answer` gave here: give the same answers as in the project's run |
+| `PLACEMENT` | to look at, not counted: parts not placed, nets not routed, a distance missed, a supply capacitor no pin association places, connector pins without a printed name |
 
-- Exit 0: simulation, ERC and DRC PASS. Exit 1: correct the file and run it again; what you cannot bring to PASS and can
+- Exit 0: simulation, ERC and DRC PASS and nothing FAILs. Exit 1: one of them did not pass, or a `FAIL`, `VALUE` (differ),
+  `OPEN` or `REQUIREMENTS` line is there. Correct the file and run it again; what you cannot bring to PASS and can
   explain is said to the user with the table. Never loosen a value, a tolerance or a check to get past a FAIL.
 - A FAIL that goes away with a finer `tran` step was the solver's, not the circuit's.
 - It is your preparation, not a result of the project: what you report comes from `ai-eda run`. The board it draws is the
   one the confirming run builds (measured: the same positions and tracks), given the same file and `pcb.*` answers.
+- `--pictures DIR` writes `schematic.png` (needs a Chromium-family browser), `board_top.png`, `board_bottom.png` and the SVG
+  files. Look at them.
 - Exit 3: it could not run here (it says why; `--python` names the Python that has `ai_eda`). Then go through every rule
   below by hand: the table says "can be built as written" even when the simulation will FAIL.
 
@@ -102,6 +110,9 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
   Net `kind`: `signal` (default), `power`, `ground`, `analog`, `high_speed`, `rf`. Exactly one net is `ground`.
 - An id (stimulus, analysis, expectation, element) is letters, digits and `_` only. Refs are annotated (`R1`, not `RX`)
   and unique.
+- A net's name does not start with a digit and has no space, `/`, `~` or brace. Measured: `5V`, `3V3` and `12V_IN` FAIL the
+  simulation, `/RESET` FAILs DRC; `+5V`, `-12V`, `V+` and `VIN_12V` are fine. It is printed beside the connector's pin on the
+  board: short, ASCII, and what the user looks for there.
 - `symbol` and `footprint` are `Library:Name` of the installed KiCad library; a name not found is refused. A net pin
   is `REF.PIN` with a pin number the symbol has.
 - The footprint's pad numbers are exactly the symbol's pin numbers. `Device:Q_NPN` has pins B, C, E and no pad on a SOT-23
@@ -122,6 +133,8 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
   `tol_abs`, `at` and a stimulus `value` the unit is only a label and nothing is converted: 20 mA is `{"value": 0.02,
   "unit": "A"}`. Measured: `"tol_abs": {"value": 50, "unit": "mV"}` was read as 50 V and let a wrong circuit PASS.
 - `value` is the text on the schematic and the BOM, `spice.value` the number simulated: keep them equal (`"100n"`, `1e-7`).
+- `title`, `topology.name` and a part's optional `description` are printed as they are on the cover, in the reports and in
+  the BOM: write them in the user's language. A description says what to order (package, voltage, power, type).
 - Every part the simulation sees names the requirement ids it serves (`serves_requirements`); a part with no
   electrical role (a connector) is `"exclude": true` with an `exclude_reason`.
 - `spice.device` is R, C, L, V, I, D, Q, M, X (subcircuit), T or P. D, Q, M and X need `model_name` and a verbatim
@@ -138,8 +151,8 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
 - Leave junction and gate-drain capacitances (`CJO`, `Cgd`) out of a generic card unless an expectation needs them: beside
   a switched coil they ring, and a coarse `tran` step reads the ringing wrong (measured, 10 mH and 100 pF: 3.5 mA at a
   50 us step, 31 nA at 10 us). If you need them, step at most 1/20 of 2 pi sqrt(L C).
-- A part without a model (an MCU, a regulator IC) is excluded with its reason; to judge what it serves, an ideal
-  stimulus or a simulation-only element stands in.
+- A part without a model (an MCU, a regulator IC, a push button) is excluded with its reason; to judge what it serves, an
+  ideal stimulus or a simulation-only element stands in ("Stimuli" below).
 
 ## Pin order: `spice.pin_order`
 
@@ -153,7 +166,7 @@ absent, so tell the user which pin you took for what (`Q1: 1 = base, 2 = emitter
 | D | anode, cathode |
 | Q | collector, base, emitter (a 4th: substrate) |
 | M | drain, gate, source, bulk (all four) |
-| X | the ports of the card's `.subckt` line, left to right |
+| X | the ports of the card's `.subckt` line, left to right. A port named `gnd` or `0` is ngspice's ground whatever net its pin is on (measured: an IC with its ground pin on 5 V PASSes); in a card you write call it `vss` |
 | R, C, L, V, I | the two ends; V and I: +, then -; the symbol's order is right for R, C and L |
 | T | port 1 +, port 1 -, port 2 +, port 2 - (`params` `td` in s, `z0` in ohm) |
 | P | line 1 in, line 2 in, ground, line 1 out, line 2 out, ground (`params` `l11` `l12` `l22` in H/m, `c11` `c22` `cm` in F/m, `length` in m) |
@@ -203,6 +216,8 @@ Any stimulus may add the param `ac` (a magnitude, normally 1.0); an `ac` analysi
 | `tran` | `step` `stop`; optional `start`, `uic` (true / false) |
 | `ac` | `variation` (`dec` / `oct` / `lin`) `points` (an integer) `fstart` `fstop` |
 
+- An oscillator has no steady state to start a `tran` from (`gmin stepping failed`): let its supply rise from 0 V with a `pwl`
+  (`[[0, 0], [1e-4, 5]]`), or set `"uic": true` (both measured with a 555).
 - Vectors: `v(NET)` for any net but the ground net, and `i(ID)` of a voltage stimulus or of a part bound as device V. On
   `ac` they are magnitudes; `vp()` / `vr()` / `vi()` and `ip()` / `ir()` / `ii()` give phase in degrees, real and
   imaginary part. No expressions and no differences (`v(A)-v(B)` is refused).
@@ -217,7 +232,9 @@ Any stimulus may add the param `ac` (a magnitude, normally 1.0); an `ac` analysi
   and a `value` (R, C, L) or `model_name`, `model_card`, `model_source` (D, S), for example `{"id": "LCOIL", "device":
   "L", "net": "NB", "reference_net": "SW", "value": {"value": 0.5, "unit": "H"}, "reason": "relay coil"}`. They never
   reach the BOM, the schematic or the board. `i()` of an element is refused. A switch `S` also needs `control_net` and
-  `control_reference_net` and a card such as `.model SWX SW(RON=0.1 ROFF=1e6 VT=2.5 VH=0.5)`, all four parameters.
+  `control_reference_net` and a card such as `.model SWX SW(RON=0.1 ROFF=1e6 VT=2.5 VH=0.5)`, all four parameters. It stands
+  for a push button (measured): `net` and `reference_net` are the button's two nets, `control_net` a private node that a
+  `pwl` stimulus drives (5 V pressed, 0 V released, against the ground net), so that one `tran` presses and releases it.
 - `Timestep too small` with an ammeter next to an inductor: put the ammeter on the resistor's side of the coil.
 
 ## Making the simulation judge the requirement
@@ -244,15 +261,20 @@ An expectation: `id`, `analysis_id`, `vector`, `reduce`, `nominal`, and `tol_abs
 - A reference is exactly one of `reference_vector` (`"v(IN)"`) or the param `ref` (above 0). A gain in dB is `db_at` of
   `v(OUT)` with `reference_vector` `v(IN)`. A level in dB takes `tol_abs`, never `tol_rel`; so does a `nominal` of 0.
   The nominal's unit, when given, is `dB` for `db_at` and `db_rms`, `dBc` for `harmonic_dbc`, `percent` for `am_depth`.
+- `rms` includes the DC part of a biased output: read the swing with `pp`, or behind the output capacitor. `harmonic_dbc`
+  needs a wave that repeats at `f0` within the window: start it after the settling.
 - A harmonic below about -60 dBc is under the engine's resolution and never evidence: the whole SPICE stage is then
   NOT_VERIFIED. A linear generic op-amp has no distortion to measure: leave that expectation out and tell the user that
   distortion is not checked.
-- Give an analog circuit an `op` analysis with an expectation on a bias voltage: `domain.analog.bias` PASSes only from
-  one, and `component.fit` needs it too (with the parts' ratings).
+- Give an analog circuit an `op` analysis with an expectation on a bias voltage: `domain.analog.bias` PASSes only from one.
+- `component.fit` compares that `op` with the ratings a part has to be bought with (the 16 V in its description), in its
+  `electrical`: `{"v_max": {"value": 16, "unit": "V"}, "power_rating": {"value": 0.1, "unit": "W"}}`. It FAILs an overloaded
+  R, C, Q or M and never PASSes on a board with a capacitor, a connector or an IC: do not chase that PASS.
 - Judge a stage with feedback in a `tran` with a `pulse` or `sine` input too. Measured with the + and - inputs of an op-amp
   swapped: `op`, `dc`, `ac` and a `tran` at a constant input all PASS, ERC and DRC too; only a moving input shows it.
 - A `bound` takes no tolerance and no `requirement_id`. A window lies inside the analysis (0 to `stop`; with a `start`
-  above 0, from one step after it). The tran step must resolve the wave: at most 1 / (20 `f_max`) for an RMS.
+  above 0, from one step after it). The tran step must resolve the wave: at most 1 / (20 `f_max`) for an RMS. No finer than
+  that: 3 s in steps of 20 us made a hand-over zip of 78 MB (measured).
 - Put `at` on a sweep point or sweep finely: `at` between two samples is judged only when both lie within the
   tolerance, else UNRESOLVED (`the sweep grid is too coarse`). Measured at 1 kHz, `dec` from 10 Hz: 10 and 50 points
   UNRESOLVED, 100, 200 and 500 points PASS; a sweep that starts at the point has it exactly. A
@@ -267,6 +289,8 @@ An expectation: `id`, `analysis_id`, `vector`, `reduce`, `nominal`, and `tol_abs
   Otherwise leave it out: the expectation is still judged, only not traced. A nominal in another unit leaves
   `review.spice_vs_requirements` NOT_VERIFIED; another value is FAIL, and so is a bare `nominal` beside a bare `at`
   (`nominal 0.7071 Hz is not requirement req.highpass_cutoff's 1000 Hz`).
+- Type a gain in dB (`--answer gain="40 dB"`) and judge it with `db_at`: a ratio (`100`, `100x`) has no unit to compare by
+  (measured: NOT_VERIFIED). A requirement without a number is stored as text: a part serves it, no expectation traces it.
 - The nominals and tolerances are your own claim of what the requirement means; the tool only checks the circuit
   against them. Derive each from the requirement (not from the simulated result), and tell the user which numbers they
   gave and which you chose.
@@ -277,26 +301,37 @@ An expectation: `id`, `analysis_id`, `vector`, `reduce`, `nominal`, and `tol_abs
 
 ## The board: where the parts go
 
-By default the tool places the parts as a grid in reference order. ERC and DRC PASS on it, even with a bypass capacitor 60 mm
-of copper away from its IC (measured), and a built layout is never replaced. For a board with an IC, decide before the
-user confirms:
+By default the tool places the parts as a grid in reference order (from 32 pads on: in rings around the part with the most
+pads). ERC and DRC PASS on it, even with a bypass capacitor 60 mm of copper away from its IC (measured). A built layout is
+never replaced by another one, but an edit the user made in KiCad is: the next `ai-eda run` writes the board again, without a
+word. So for a board with an IC, or a transistor that switches a coil, decide before the user confirms:
 
 - Name in `topology.pin_associations` the IC pin each small part belongs to, one entry per pin of a bypass capacitor and
   per part at an amplifier's input: `{"terminal": "C2.1", "ic_pin": "U1.5", "role": "supply decoupling", "rationale":
-  "bypass of U1"}`. The two pins share a net, else the file is refused. The role sets the distance aimed at: 3 mm with
-  `decoupling` or `supply` in it, 5 mm with `crystal`, `oscillator` or `clock`, 10 mm for any other.
+  "bypass of U1"}`. The two pins share a net, else the file is refused; a transistor's pin may stand as `ic_pin` too. The
+  role sets the distance aimed at: 3 mm with `decoupling` or `supply` in it, 5 mm with `crystal`, `oscillator` or `clock`,
+  10 mm for any other. A `constraint not met` line names a distance that was missed.
 - Give `--answer pcb.placement_policy=functional` to the pre-check and to the run that confirms the table: it uses these
   entries (measured: 4 to 5 mm instead of 60). The schematic stays the same, byte for byte (measured on two designs). A
   board of 4 cm2 or more gets four M3 mounting holes, also as H1 to H4 in the BOM: tell the user with the table.
-- Look at `board_top.png` from `--pictures` before you show the table: the parts near their IC, connectors at an edge.
-- `copper_edge_clearance` from DRC is the router's, not your circuit's (it keeps 0.3 mm, DRC asks 0.5 mm). Measured: the
-  functional placement of the same file PASSes.
+- It places nothing beside `board.fixed` or `pack_regions` (the user gave a connector's place): leave the answer out then, and
+  fix the IC and its bypass capacitors there as well.
+- Look at `board_top.png` before you show the table: the parts near their IC, the connectors at an edge, the wire entry of a
+  screw terminal facing outward (no check sees that).
+- `PLACEMENT no printed label` names connector pins the board does not name. At a supply or load terminal print them, so that
+  nobody connects it the wrong way round: `board` with the outline that line gives and one text per pad, outside the part's
+  body: `"board": {"outline": {"width_mm": 43.87, "height_mm": 26.62}, "silk_texts": [{"text": "+12V", "x_mm": 17.2, "y_mm":
+  13.4, "rotation_deg": 90, "justify": "left", "ref": "TB1"}]}`. Measured: the same placement, DRC PASS. At any other
+  connector tell the user which pad is which (pad 1 is normally the square one).
+- `copper_edge_clearance` from DRC is the router's, not your circuit's (it keeps 0.3 mm, DRC asks 0.5 mm). The functional
+  placement of the same file usually PASSes. When it prints `not routed`, the board has no track at all: state a larger
+  `board.outline` (measured on two such boards: 50 x 50 mm PASSes) and tell the user.
 - Leave `topology.blocks` out unless the user asks for it: it changes how the schematic is drawn (measured).
 
 ## Self-check: what no tool tells you
 
 1. The `WIRING` lines against the datasheet and the circuit you mean: anode, collector, supply and output pins, the + and
-   - inputs of op-amps and comparators.
+   - inputs of op-amps and comparators, the + of a polarised capacitor on the higher DC voltage.
 2. Each nominal and tolerance follows from the requirement, not from the simulated number.
 3. Each core expectation of the device has an expectation of its own.
 4. Every typed requirement is served by the parts that really decide it.
@@ -308,7 +343,8 @@ user confirms:
   never change the tool's schematic settings. The tool's default (or what the user chose) draws the sheet; a file
   without the key keeps it. Only the user decides it.
 - The board's size and fixed positions: `board` (outline, fixed parts, pack regions, silk texts) and `si` are optional.
-  State them only when the user gave the dimensions or the SI values. The board starts as 2 layers of FR-4: the answers
+  State them only when the user gave the dimensions or the SI values, or for the two cases above (a missing label, a board
+  that cannot be routed in its own size). The board starts as 2 layers of FR-4: the answers
   `pcb_layers` and `pcb_material` belong to templates; typed beside a design file they change nothing and FAIL the
   review (measured). Tell a user who needs another board so.
 - The values in the table: once the user saw it, a changed value is a changed file, shown again before it counts.

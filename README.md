@@ -54,8 +54,8 @@ simulation, ERC and DRC in a temporary folder, so that mistakes are corrected be
 - The BOM has no manufacturer part numbers unless you choose them.
 - A simulation PASS is against target values, most of them chosen by the agent, at nominal part values and one temperature. With a generic model it shows that the topology works, not that the chosen part does.
 - Each part of a circuit the agent designs needs a one-unit KiCad symbol without a not-connected pin (no dual or quad op-amps, not every regulator), and a circuit changed after the build is a new project with a new confirmation.
-- A board with an IC is laid out with its small parts near the IC they belong to and, from 4 cm² on, with four M3 mounting holes (H1 to H4). The parts' positions cannot be changed after the build, except by you in KiCad.
-- Check the pinout of every diode, transistor and IC against its datasheet before ordering: no stage does it for you. Without a datasheet the agent works with the KiCad library's pin numbers and says so.
+- On a board the agent designs itself, an IC's small parts are normally placed near it and, from 4 cm² on, four M3 mounting holes (H1 to H4) are added; a template's board is laid out by the template. After the build only you can move parts, in KiCad: work on a copy of the project folder, because the next `ai-eda run` writes the board again over your edits, without a word.
+- Check the pinout of every diode, transistor and IC against its datasheet before ordering: no stage does it for you. Without a datasheet the agent asks you for one, or for your decision to go on with the KiCad library's pin numbers, and marks them as not checked.
 
 ## Description
 
