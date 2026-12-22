@@ -65,7 +65,7 @@ re-asks); `confirm_parts=yes|no` (candidate-parts table; this, the facts table a
 exist only with `--llm`); `confirm_facts=yes|no`;
 `datasheet_facts_file=<json>`; `extract_datasheet_facts=yes` (billed); `accept_regulations=id1,id2`,
 `reject_regulations=id3`, `propose_regulations=yes` (billed); `pcb.placement=skip`, `pcb.routing=skip`,
-`pcb.routing=partial`, `pcb.silkscreen=skip`.
+`pcb.routing=partial`, `pcb.silkscreen=skip`, `pcb.placement_policy=functional`, `pcb.corners=arc|miter45|orthogonal`.
 
 Accepted confirmations (case-folded, trailing punctuation stripped): yes, y, yep, yeah, yes please, ok, okay,
 confirm, confirmed, correct, 네, 예, 응, 확인, 확인합니다, 맞습니다, 맞아요, 맞음, 좋아요, 승인, also with filler words
@@ -78,7 +78,8 @@ accompany it.
 
 ## Baseline checklist and regulatory scope
 
-The first run asks `application` and `jurisdiction` (required); optional: `operating_temperature`,
+The first run asks `application` and `jurisdiction` (required; the user's to state, never invented: a later answer to a
+stored key does not replace it, measured, and the run still exits 0); optional: `operating_temperature`,
 `protection`. Regulatory scope answers (optional, recorded under category regulatory): `mains_powered`
 (yes/no), `highest_rated_voltage` (e.g. `'12 V DC'`; EU/KR), `evaluation_kit` (yes/no, EU), `radio` (yes/no),
 `finished_apparatus` (yes/no, EU), `digital_device` (yes/no, US/KR), `kr_licence_free_class` (yes/no, KR),

@@ -35,12 +35,23 @@ cp -r .agents/skills/eda-engineer <your-project>/.agents/skills/
 
 ```bash
 ai-eda new divider --dir ./divider --request "12 V to 5 V unloaded divider"
-ai-eda run ./divider/ir.json --answer application="bench reference" --answer jurisdiction=EU \
+ai-eda run ./divider/ir.json --answer application="<용도>" --answer jurisdiction="<판매·사용 지역>" \
   --answer input_voltage="12 V" --answer output_voltage="5 V" --no-pdf      # 설계 표에서 멈춤
 ai-eda run ./divider/ir.json --answer confirm_design=yes --no-pdf            # 사용자가 확인한 뒤에만
 ai-eda stage-reports ./divider/ir.json && ai-eda report ./divider/ir.json
 python <skill>/scripts/deliver.py ./divider --lang ko                       # PDF 보고서 두 개 + zip 하나
 ```
+
+회로의 용도와 판매·사용 지역은 에이전트가 사용자에게 묻습니다. 대신 채우지 않습니다.
+
+## 예상 결과와 한계
+
+- 오프라인 실행이 잘 끝나도 대부분의 단계는 PASS가 아니라 NOT_VERIFIED입니다. 위의 분배기 예는 SPICE, ERC, DRC, 보드가 PASS이고 19단계 중 12단계가 NOT_VERIFIED입니다. 실패했다는 뜻이 아니라 부품, 데이터시트, 규제의 증거를 확인하지 않았다는 뜻입니다.
+- RELEASE는 어떤 설계에서도 `not releasable`입니다. 이 시스템은 규제 적합성을 판정하지 않습니다. zip은 직접 검토할 자료이지 주문 승인이 아닙니다.
+- 부품 번호를 직접 고르지 않으면 BOM에 제조사 부품 번호가 없습니다.
+- 시뮬레이션 PASS는 목표값과 비교한 결과입니다. 목표값은 대부분 에이전트가 정하며, 부품 공칭값과 한 온도에서만 봅니다. 일반 모델을 쓰면 회로 구조가 동작한다는 뜻이지 고른 부품의 성능이 확인된 것은 아닙니다.
+- 에이전트가 설계하는 회로에는 유닛이 하나인 KiCad 심볼만 쓸 수 있습니다(이중·사중 연산증폭기 불가). 만든 뒤에 회로를 바꾸려면 새 프로젝트를 만들고 다시 확인해야 합니다.
+- 주문하기 전에 다이오드, 트랜지스터, IC의 핀 배치를 데이터시트와 직접 비교하세요. 어느 단계도 대신 확인하지 않습니다.
 
 ## 설명
 
@@ -68,7 +79,7 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 - [SKILL.md](.agents/skills/eda-engineer/SKILL.md) - 에이전트가 할 수 있는 것과 없는 것, 기본 흐름
 - [references/pipeline.md](.agents/skills/eda-engineer/references/pipeline.md) - 단계, 상태, 종료 코드, 외부 행위
 - [references/answers.md](.agents/skills/eda-engineer/references/answers.md) - `--answer` 답변 키
-- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - 에이전트가 쓰는 설계 파일: 실측한 완전한 예제와 도구가 강제하는 규칙
+- [references/design-file.md](.agents/skills/eda-engineer/references/design-file.md) - 에이전트가 쓰는 설계 파일: 실측한 완전한 예제, 핀 순서, 시뮬레이션 문법, 자체 점검표
 - [references/without-cli.md](.agents/skills/eda-engineer/references/without-cli.md) - CLI 없이 할 일
 - [scripts/deliver.py](.agents/skills/eda-engineer/scripts/deliver.py) - 실행 끝의 보고서와 zip
 
@@ -77,7 +88,7 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - 이식성 검사(`--sync`가 `.claude` 사본을 맞춤)
 - [tools/check_report.py](tools/check_report.py) - 보고서에 약속한 절 제목이 있는지 검사
 - [tests/](tests/) - 도구와 `deliver.py`의 테스트(`python -m unittest discover -s tests`, 표준 라이브러리만; `pytest`도 됨)
-- [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, 설계 파일 예제의 키·리덕션·소자, `deliver.py`가 다시 쓰는 그림 제목)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
+- [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, 설계 파일 예제의 키와 신호원·해석·리덕션 파라미터 표, 소자, `deliver.py`가 다시 쓰는 그림 제목)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: Python 3.8~3.13(Linux)과 3.12(Windows, macOS)에서 테스트, `references/pipeline.md`에 적힌 참고 시스템 커밋과의 대조 테스트
 
 ## 기여

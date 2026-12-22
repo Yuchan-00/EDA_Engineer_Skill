@@ -187,7 +187,7 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
             body = body[: body.index("\nclass ", 1)]
             return set(re.findall(r'^    [A-Z_]+ = "([A-Za-z_]+)"', body, re.M))
 
-        line = text[text.index("- `reduce`:"):].split("\n- ", 1)[0]
+        line = re.split(r"\n- |\n\n", text[text.index("- `reduce`:"):], maxsplit=1)[0]
         named = set(re.findall(r"`([a-z_]+)`", line)) - {"reduce", "bound", "at_most", "at_least"}
         self.assertEqual(sorted(named), sorted(members("Reduce")))
         line = text[text.index("- `spice.device` is"):].split(". ", 1)[0]
@@ -197,6 +197,99 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
     def test_the_layout_policy_the_skill_leaves_alone_still_exists(self) -> None:
         self.assertIn("schematic_layout", read(SRC / "ai_eda" / "ir" / "topology.py"))
         self.assertIn("schematic.layout", read(SRC / "docs" / "SCHEMATIC_LAYOUT.md"))
+
+    # --- the grammar tables of design-file.md, which the tool itself checks only after the user confirmed
+
+    def _simulation_table(self, name: str, enum: str) -> dict:
+        """``{enum value: [names]}`` of ``<name>: dict[...] = {<enum>.X: ("a", "b"), ...}`` in ir/simulation.py (nested tuples flattened)."""
+        source = read(SRC / "ai_eda" / "ir" / "simulation.py")
+        body = re.search(rf"^{name}: [^\n]*= \{{\n(.*?)^\}}", source, re.M | re.S).group(1)
+        defined = next(text for text in map(read, sorted((SRC / "ai_eda").rglob("*.py"))) if f"class {enum}(" in text)
+        values = dict(re.findall(r'^    ([A-Z_]+) = "([A-Za-z_]+)"', defined[defined.index(f"class {enum}("):].split("\n\n\n", 1)[0], re.M))
+        return {values[key]: re.findall(r'"([a-z0-9_]+)"', rest) for key, rest in re.findall(rf"{enum}\.([A-Z_]+): (.*)", body)}
+
+    def _rows(self, header: str) -> dict:
+        """``{first cell: last cell}`` of the table under ``header`` in design-file.md."""
+        text = read(SKILL / "references" / "design-file.md")
+        rows = text[text.index(header):].split("\n\n", 1)[0].splitlines()[2:]
+        cells = [[c.strip() for c in row.strip("|").split(" | ")] for row in rows]
+        return {re.match(r"`?([a-z_, ]+)", c[0]).group(1).strip(): c[-1] for c in cells}
+
+    def test_stimulus_params(self) -> None:
+        tool = self._simulation_table("STIMULUS_PARAMS", "StimulusKind")
+        rows = self._rows("| stimulus `kind` | needs |")
+        self.assertEqual(sorted(rows), sorted(tool))
+        for kind, params in tool.items():
+            with self.subTest(kind):
+                if kind == "dc":
+                    self.assertIn("`value`", rows[kind])
+                    continue
+                self.assertEqual(re.findall(r"`([a-z0-9]+)`", rows[kind])[: len(params)], params)
+
+    def test_analysis_params(self) -> None:
+        tool = self._simulation_table("ANALYSIS_PARAMS", "SpiceAnalysis")
+        rows = self._rows("| analysis `kind` | params |")
+        self.assertEqual(sorted(rows), sorted(tool))
+        for kind, params in tool.items():
+            with self.subTest(kind):
+                named = set(re.findall(r"`([a-z]+)`", rows[kind])) - {"dec", "oct", "lin"}
+                self.assertEqual(sorted(named), sorted(params))
+
+    def test_reduction_params(self) -> None:
+        tool = self._simulation_table("REDUCE_PARAMS", "Reduce")
+        rows = {name.strip(): cell for names, cell in self._rows("| reduction | on |").items() for name in names.split(",")}
+        self.assertEqual(sorted(rows), sorted(tool))
+        for kind, params in tool.items():
+            with self.subTest(kind):
+                named = set(re.findall(r"`([a-z0-9_]+)`", rows[kind])) - {"at"}
+                self.assertEqual(sorted(named), sorted(set(params) - {"ref"}))
+                self.assertEqual("reference" in rows[kind], "ref" in params)
+
+    def test_every_object_of_the_example_has_only_the_keys_of_its_model(self) -> None:
+        source = read(SRC / "ai_eda" / "design" / "design_file.py")
+
+        def fields(cls: str) -> set:
+            body = source[source.index(f"class {cls}("):].split("\n\n\n", 1)[0]
+            return set(re.findall(r"^    ([a-z_]+): ", body, re.M))
+
+        example = design_example()
+        simulation = example["simulation"]
+        pairs = [("DesignFile", [example]), ("DesignTopology", [example["topology"]]), ("DesignPart", example["components"]),
+                 ("DesignSpice", [c["spice"] for c in example["components"]]), ("DesignNet", example["nets"]), ("DesignSimulation", [simulation]),
+                 ("DesignStimulus", simulation["stimuli"]), ("DesignAnalysis", simulation["analyses"]), ("DesignExpectation", simulation["expectations"])]
+        for cls, objects in pairs:
+            for item in objects:
+                with self.subTest(cls):
+                    self.assertEqual(sorted(set(item) - fields(cls)), [])
+
+    def test_multi_unit_symbols_are_still_refused(self) -> None:
+        phrase = "multi-unit symbols are not supported yet"
+        self.assertIn(phrase, read(SRC / "ai_eda" / "compilers" / "pins.py"))
+        self.assertIn(phrase, read(SKILL / "references" / "design-file.md"))
+
+    def test_deliver_py_hashes_a_file_set_as_the_tool_does(self) -> None:
+        import ast
+        import hashlib
+        import importlib.util
+        import tempfile
+        source = read(SRC / "ai_eda" / "ir" / "project.py")
+        node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "hash_file_set")
+        node.returns, node.args.args[0].annotation = None, None
+        scope = {"hashlib": hashlib, "Path": Path}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "project.py", "exec"), scope)
+        spec = importlib.util.spec_from_file_location("deliver", DELIVER)
+        deliver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(deliver)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / name for name in ("b.gbr", "a.drl", "보드.gbr")]
+            for path in paths:
+                path.write_bytes(path.name.encode("utf-8") * 3)
+            self.assertEqual("sha256:" + deliver.file_set_sha256(paths), scope["hash_file_set"](paths))
+
+    def test_the_rawfile_name_deliver_py_reads_is_the_tools(self) -> None:
+        self.assertIn('{name}.{kind}.raw', read(DELIVER))
+        self.assertIn('workdir / f"{netlist_path.stem}.{analysis.value}.raw"', read(SRC / "ai_eda" / "tools" / "spice" / "runner.py"))
+
 
 if __name__ == "__main__":
     unittest.main()

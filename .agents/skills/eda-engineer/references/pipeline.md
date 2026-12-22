@@ -125,7 +125,8 @@ command: the agent types it, so "only when the user asked for the flag" is the a
 | `ai-eda doctor --online` | secret_access (sends the OpenRouter key once to read its limit) |
 | `--answer extract_datasheet_facts=yes`, `--answer propose_regulations=yes` | not an approval: a billed model call spent under the budget or subscription above (needs `--llm`) |
 
-No flag exists for the other eight; they are never done by the tool and must not be done by the agent.
+No flag exists for the other eight; they are never done by the tool and must not be done by the agent. One exception:
+`system_install` of a missing tool, after the user agreed in chat to that very command.
 Without `--llm` the pipeline makes no model call; without `--online` nothing is fetched (no outbound socket
 for sources). The only other outbound connections are model calls (`--llm openrouter` or a remote `--llm openai_compat`,
 approved by the budget flags; `--llm claude` / `--llm codex` spawn the user's own CLI; a local `--llm openai_compat`

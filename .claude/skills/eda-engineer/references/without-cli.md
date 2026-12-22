@@ -14,11 +14,11 @@ installer per platform (for example `winget install --id KiCad.KiCad -e`, `brew 
 ## 2. Propose, never install
 
 Installing software is `system_install`: tell the user what is missing, quote the doctor's hint, and wait
-for their decision. If they decline, continue with what exists:
+for their decision; run it yourself only when they agreed to that very command. If they decline, continue with what exists:
 
-- `kicad tables: MISSING ... - run ai-eda setup-kicad` only: `ai-eda setup-kicad` writes the two global
+- `kicad tables: MISSING ...` with a hint to run `ai-eda setup-kicad`, and nothing else missing: `ai-eda setup-kicad` writes the two global
   library tables when absent and never changes an existing one (no install; ask first anyway, it writes into
-  the user's KiCad settings). A `MISSING ... (no KiCad settings folder: ...)` line without that suffix means
+  the user's KiCad settings). A `MISSING ... (no KiCad settings folder: ...)` line without that hint means
   the named environment variable must be fixed first; setup-kicad would exit 1.
 - `kicad-cli` missing but `kicad libs` found: the pipeline still runs; schematic and board are compiled from
   the IR; ERC, DRC and the gerber/drill stage are NOT_VERIFIED, KiCad's STEP/GLB/render exports are skipped
