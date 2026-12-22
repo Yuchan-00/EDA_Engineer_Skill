@@ -315,7 +315,7 @@ class DeliverTest(unittest.TestCase):
                            "demo/reports/01_이론_보고서.html", "demo/deliverables/주요결과_보고서.html", "demo/deliverables/상세_보고서.html", "demo/ir.json"):
                 self.assertIn(wanted, names)
             self.assertIn("drc                      FAIL", readme)
-            for sentence in ("제작 승인이 아닙니다", "Excel", "KiCad 10으로 여십시오: demo.kicad_pro", "deliverables/주요결과_보고서.html의 마지막 절", "폴더 경로가 그대로", "기판 업체에는 gerber/ 폴더만", "Y값이 아래로 갈수록 커져", "나사 구멍입니다",
+            for sentence in ("제작 승인이 아닙니다", "Excel", "KiCad 10으로 여십시오: demo.kicad_pro", "deliverables/주요결과_보고서.html의 마지막 절", "폴더 경로가 그대로", "기판 업체에는 gerber/ 폴더만", "이 폴더에는 그 수정이 없으니, 고친 보드에서 새로 뽑은 Gerber를 보내십시오.\n", "Y값이 아래로 갈수록 커져", "나사 구멍입니다",
                              "\n그림을 그리지 못했습니다. ", "\n상세 보고서에 묶지 못한 보고서(없음): 02_부품선정_보고서.html. 먼저 `ai-eda stage-reports <ir.json>` 명령을"):  # in the reports' language too
                 self.assertIn(sentence, readme)
             self.assertNotRegex(readme, "No pictures were drawn|Not bound|Older than")
@@ -343,7 +343,7 @@ class DeliverTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
                 readme = z.read("demo/README.txt").decode("utf-8")
-            for sentence in ("nothing here is a release approval", "bom.csv is UTF-8", "read deliverables/summary_report.html, its last section", "absolute folder paths", "needs only the folder gerber/", "Y grows downwards", "screw holes, not parts"):
+            for sentence in ("nothing here is a release approval", "bom.csv is UTF-8", "read deliverables/summary_report.html, its last section", "absolute folder paths", "needs only the folder gerber/", "this folder does not hold that change: give them the Gerber files exported from the changed board.\n", "Y grows downwards", "screw holes, not parts"):
                 self.assertIn(sentence, readme)
             out = project / "deliverables"
             self.assertEqual(sorted(p.name for p in out.glob("*.html")), ["detailed_report.html", "summary_report.html"])  # the Korean pair of the first call is gone

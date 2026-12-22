@@ -111,7 +111,7 @@ TEXT: dict[str, dict[str, str]] = {
         "w_regulatory_research": "법규와 인증은 판단하지 않았습니다. 팔거나 남에게 줄 제품이면 따로 확인하십시오.",
         "w_architecture": "회로 구성은 사용자가 표를 보고 확인하는 것입니다. 이 단계가 옳다고 판정한 것은 아닙니다.",
         "w_component_selection": "실제 부품 번호와 데이터시트를 모두 확인하지는 못했습니다. 주문 전에 품번, 핀 배치, 정격을 데이터시트와 대조하십시오.",
-        "w_placement": "배치와 배선이 쓰기에 알맞은지는 판정하지 않았습니다. 커넥터가 열리는 방향과 큰 전류가 흐르는 배선의 폭을 그림에서 보십시오.",
+        "w_placement": "배치와 배선이 쓰기에 알맞은지는 판정하지 않았습니다. 커넥터가 열리는 방향과 큰 전류가 흐르는 배선의 폭을 그림에서 보십시오. 보드를 고쳤으면 고친 보드에서 새로 뽑은 Gerber로 주문하십시오.",
         "w_fab_capability": "기판 업체가 만들 수 있는 최소 폭, 간격, 구멍과 비교하지 못했습니다. 주문할 업체의 값과 비교하십시오.",
         "w_ir_build": "설계 기록 자체의 점검 가운데 통과하지 못했거나 확인하지 못한 항목이 있습니다. 항목은 상세 보고서에 있습니다.",
         "w_calculation": "부품값을 계산식으로 다시 맞춰 보지 못했거나 맞지 않습니다. 이 값들의 근거는 시뮬레이션뿐입니다.",
@@ -128,7 +128,8 @@ TEXT: dict[str, dict[str, str]] = {
         "r_not_pass": "PASS가 아닌 단계는 이 실행이 검증하지 않았거나 실패한 것입니다. 보드나 부품을 주문하기 전에 {summary}의 마지막 절을 읽으십시오.",
         "r_contents": "들어 있는 것: KiCad 프로젝트(.kicad_pro / .kicad_sch / .kicad_pcb), gerber/(층별 파일과 드릴), bom.csv(부품 목록), cpl.csv(부품 위치), SPICE 넷리스트(.cir),\n"
                       "reports/와 report.html(파이프라인이 쓴 보고서, ERC / DRC json), {out}/(보고서 두 개와 그림), ir.json과 pipeline.json(설계 기록).\n"
-                      "기판 업체에는 gerber/ 폴더만 보내면 됩니다. cpl.csv는 부품 조립까지 맡길 때 쓰며, Y값이 아래로 갈수록 커져 Gerber와 부호가 반대이므로 업체의 미리보기에서 위치를 확인하십시오.\n"
+                      "기판 업체에는 gerber/ 폴더만 보내면 됩니다. 다만 주문 전에 보드를 더 고쳐야 한다는 안내를 받았다면(USB 소켓 앞의 보드 끝, 큰 전류가 흐르는 배선의 폭) 이 폴더에는 그 수정이 없으니, 고친 보드에서 새로 뽑은 Gerber를 보내십시오.\n"
+                      "cpl.csv는 부품 조립까지 맡길 때 쓰며, Y값이 아래로 갈수록 커져 Gerber와 부호가 반대이므로 업체의 미리보기에서 위치를 확인하십시오.\n"
                       "cpl.csv와 bom.csv에 H1, H2처럼 적힌 고정 구멍이 있으면 부품이 아니라 나사 구멍입니다.\n"
                       "bom.csv는 UTF-8입니다. Excel에서 두 번 누르면 한글이 깨질 수 있으니, 데이터 > 텍스트/CSV에서 가져오기에서 인코딩을 UTF-8로 골라 여십시오.\n"
                       "근거 파일, SPICE 결과·deck·raw 파일, 담을 수 있는 sources/ 문서와 3d/ 파일은 폴더에 있고 바뀌지 않았으면 함께 들어 있습니다.\n"
@@ -185,7 +186,7 @@ TEXT: dict[str, dict[str, str]] = {
         "w_regulatory_research": "Laws and certification were not judged. Look into them if the product is to be sold or given to others.",
         "w_architecture": "The circuit rests on the user's confirmation of its table. This stage does not say that it is right.",
         "w_component_selection": "Not every real part number and datasheet was checked. Before ordering, compare part numbers, pins and ratings with the datasheets.",
-        "w_placement": "Whether the placement and the tracks suit the use was not judged. See in the pictures which way connectors open and how wide the tracks with much current are.",
+        "w_placement": "Whether the placement and the tracks suit the use was not judged. See in the pictures which way connectors open and how wide the tracks with much current are. If the board was changed, order with the Gerber files exported from the changed one.",
         "w_fab_capability": "Not compared with the smallest widths, gaps and holes a board maker can make. Compare with the one you order from.",
         "w_ir_build": "Some checks of the design record itself did not pass or could not be made. The detailed report lists them.",
         "w_calculation": "The part values were not recomputed from formulas, or do not agree with them. The simulation is their only evidence.",
@@ -202,7 +203,8 @@ TEXT: dict[str, dict[str, str]] = {
         "r_not_pass": "A stage that is not PASS was not verified by this run or failed; read {summary}, its last section, before ordering boards or parts.",
         "r_contents": "Contents: KiCad project (.kicad_pro / .kicad_sch / .kicad_pcb), gerber/ (layers + drill), bom.csv, cpl.csv, the SPICE netlist (.cir),\n"
                       "reports/ and report.html (the pipeline's own reports, ERC / DRC json), {out}/ (the two bound reports and the pictures), ir.json and pipeline.json (the design record).\n"
-                      "A board maker needs only the folder gerber/. cpl.csv is for having the parts assembled: its Y grows downwards, the opposite sign of the Gerber files, so check the places in the assembler's preview.\n"
+                      "A board maker needs only the folder gerber/. If you were told that the board has to be changed before ordering (its edge in front of a USB connector, the width of a track with much current), this folder does not hold that change: give them the Gerber files exported from the changed board.\n"
+                      "cpl.csv is for having the parts assembled: its Y grows downwards, the opposite sign of the Gerber files, so check the places in the assembler's preview.\n"
                       "Rows H1, H2, ... of mounting holes in cpl.csv and bom.csv are screw holes, not parts.\n"
                       "bom.csv is UTF-8: Excel shows other than English text right after Data > From Text/CSV with the encoding UTF-8, not after a double click.\n"
                       "Referenced evidence, SPICE results/decks/rawfiles, permitted sources/ documents and 3d/ exports are included when available and unchanged.\n"

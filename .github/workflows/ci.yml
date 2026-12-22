@@ -33,7 +33,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: portability rules and the byte-identical .claude copy
         run: python tools/check_skill_portable.py
-      - name: tests (stdlib unittest; without ai-eda the contract tests and two of the pre-check's skip)
+      - name: tests (stdlib unittest; without ai-eda the contract tests and the pre-check's real runs skip)
         run: python -m unittest discover -s tests -v
 
   contract:

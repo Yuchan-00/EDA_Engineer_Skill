@@ -302,6 +302,9 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         precheck = script(PRECHECK)
         self.assertIn(f"Every track is {width} mm wide ({fine_width} mm on a board with such a pitch), supply and load tracks too, and the file cannot change it: "
                       f"good for about {precheck.carries(float(width)):.1f} A ({precheck.carries(float(fine_width)):.1f} A) at 10 degC rise. 3 A takes 1.4 mm, 5 A 2.8 mm", guide)
+        self.assertIn(f"one of {width} mm has about {0.01724 / float(width) / 0.035:.1f} mohm per mm, so 0.5 A over 40 mm and back loses about 50 mV.", guide)  # copper: 0.01724 ohm mm2/m
+        self.assertIn(f"Every net gets {gap} mm of space and tracks {width} mm wide (about 1.2 A), on a board with a pad pitch below {pitch} mm {fine_gap} mm and {fine_width} mm (about 0.9 A)", read(ROOT / "README.md"))
+        self.assertIn(f"모든 넷의 간격은 {gap} mm, 배선 폭은 {width} mm(약 1.2 A)입니다. 패드 간격이 {pitch} mm보다 좁은 부품이 있는 보드에서는 {fine_gap} mm와 {fine_width} mm(약 0.9 A)입니다.", read(ROOT / "README.ko.md"))
         report = read(SRC / "ai_eda" / "report" / "stages.py")
         k, exponent, area, rise, copper = (float(number(rf"^{name} = ([\d.]+)", report)) for name in ("IPC2221_K_OUTER", "IPC2221_DT_EXP", "IPC2221_AREA_EXP", "IPC2221_DELTA_T_C", "COPPER_THICKNESS_UM"))
         for mm, ampere in ((0.25, 0.8), (0.4, 1.2), (1.4, 3), (2.8, 5)):
@@ -405,7 +408,7 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
             "ir/nets.py": ['    GROUND = "ground"', '    POWER = "power"'],
             "ir/simulation.py": ["    params: dict[str, Traced] = ", "    elements: list[SimElement] = ", "    reference_net: str", "    pin_order: list[str]", "    model_name: str | None", "    model_card: ", "    exclude: bool", "    value: ",
                                  "    ignored_pins: dict[str, str] = ", "    device: SpiceDevice", '    source: Literal["voltage", "current"]', '    DC = "dc"', '    S = "S"'],
-            "tools/kicad/library.py": ["    def load_footprint(self, ref: LibraryRef) -> FootprintDef:", "    def pad(self, number: str) -> Pad | None:", "    lib_id: str", "    node: list\n", "    pads: list[Pad]",
+            "tools/kicad/library.py": ["    def load_footprint(self, ref: LibraryRef) -> FootprintDef:", "    def pad(self, number: str) -> Pad | None:", "    lib_id: str", "    descr: str", "    node: list\n", "    pads: list[Pad]",
                                        "    courtyard: BBox | None", "    number: str", "    pad_type: str", "    x: float", "    y: float", "    x1: float", "    y1: float", "    x2: float", "    y2: float"],
             "tools/kicad/geometry.py": ["def pad_copper_center(placement: Placement, pad: Pad) -> tuple[float, float]:", "def footprint_bbox(placement: Placement, fp: FootprintDef) -> BBox | None:",
                                         "def to_board(placement: Placement, px: float, py: float) -> tuple[float, float]:"],
@@ -427,6 +430,7 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         for path, wanted in {
             "agents/pcb.py": ['"unrouted: DRC will report', 'f"not placed: ', 'f"not routed: ', "={answer!r} not understood (the only answer"],
             "tools/functional_intent.py": [": unassociated"],
+            "tools/placement/fixed.py": ['raise CompileError(f"fixed part(s) {outside} lie outside {size} '],  # quoted in design-file.md, "The board"
             "tools/placement/functional.py": ['f"constraint not met: ', 'f"UNVERIFIED: {ref} mating direction requires mechanical intent; '],
             "tools/silkscreen/place.py": ['"silkscreen title not placed: ', '"silkscreen: pin label(s) skipped (never overlapped): " + "; ".join(f"{label}: {why}"', 'label = f"{comp.ref}.{number} {net}"'],
             "tools/spice/stage.py": ['CHECK_ID = "spice"', 'f"{CHECK_ID}.{'],

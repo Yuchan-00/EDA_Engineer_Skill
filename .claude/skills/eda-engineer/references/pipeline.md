@@ -30,7 +30,7 @@ The run stops at the first stage whose outcome is USER_INPUT_REQUIRED or that ca
 | 15 | manufacturability | board geometry vs the fab limits in the IR | compared and within limits | no board / limits not proven | below the fab minimums (`fab_capability_shortfall`) | mfg.capability |
 | 16 | manufacturing_outputs | BOM, CPL, gerbers, drill, 3D exports | all compiled and checked | export skipped (no kicad-cli / no board) | an output check FAIL | compile.bom, compile.cpl, compile.gerber, compile.drill, mfg.gerber, mfg.drill |
 | 17 | independent_review | 14 review areas comparing IR, artifacts, tool reports and requirements | every area PASS | a needed artifact or tool report missing | a mismatch (details name both sides) | review.* (14, listed below) |
-| 18 | repair | deterministic loop: regenerate artifacts, re-run tools (max 5 iterations) | every action succeeded, no failures left | an action failed | findings stay unresolved, or a strategy changed the IR | repair.loop |
+| 18 | repair | deterministic loop: regenerate artifacts, re-run tools (max 5 iterations) | every action succeeded, no failures left | an action failed; also with nothing to repair (`0 iteration(s), ... stopped: no failures`), when the review it repeats is NOT_VERIFIED, as in every offline run | findings stay unresolved, or a strategy changed the IR | repair.loop |
 | 19 | release | evidence audit of the latest result per check id | all PASS or NOT_APPLICABLE, tool-backed, about this IR version | otherwise ("not releasable: ...") | the overall status when it is FAIL | (none: a stage verdict only) |
 
 Stage line format: `<stage padded to 24> <STATUS padded to 20> <message>`. Review areas (stage 17):

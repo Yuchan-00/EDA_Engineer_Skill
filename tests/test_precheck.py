@@ -15,6 +15,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -68,10 +69,10 @@ def placed(ref: str, x: float, y: float, rotation: float = 0.0, side: str = "top
     return SimpleNamespace(component_ref=ref, x_mm=x, y_mm=y, rotation_deg=rotation, side=SimpleNamespace(value=side))
 
 
-def footprint(name: str, contacts: tuple, body: tuple | None, *extra: tuple, node: tuple = ()) -> SimpleNamespace:
-    """A library footprint: the places of its contacts, its courtyard (left, upper, right, lower), further pads (number, x, y), its drawing."""
+def footprint(name: str, contacts: tuple, body: tuple | None, *extra: tuple, node: tuple = (), descr: str = "") -> SimpleNamespace:
+    """A library footprint: the places of its contacts, its courtyard (left, upper, right, lower), further pads (number, x, y), its drawing, its description."""
     pads = [(str(number), *at) for number, at in enumerate(contacts, 1)] + list(extra)
-    return SimpleNamespace(lib_id=name, node=["footprint", name.partition(":")[2], *node], pads=[SimpleNamespace(number=n, x=x, y=y, pad_type="np_thru_hole" if n == "NP" else "smd") for n, x, y in pads],
+    return SimpleNamespace(lib_id=name, descr=descr, node=["footprint", name.partition(":")[2], *node], pads=[SimpleNamespace(number=n, x=x, y=y, pad_type="np_thru_hole" if n == "NP" else "smd") for n, x, y in pads],
                            courtyard=None if body is None else SimpleNamespace(**dict(zip(("x1", "y1", "x2", "y2"), body))))
 
 
@@ -79,10 +80,20 @@ def polygon(*points: tuple, layer: str = "F.SilkS", kind: str = "fp_poly") -> li
     return [kind, ["pts", *(["xy", str(x), str(y)] for x, y in points)], ["layer", layer]]
 
 
+def ruled(x1: float, y1: float, x2: float, y2: float, layer: str = "Dwgs.User") -> list:
+    return ["fp_line", ["start", str(x1), str(y1)], ["end", str(x2), str(y2)], ["stroke", ["width", "0.1"], ["type", "solid"]], ["layer", layer]]
+
+
+def written(text: str, x: float, y: float) -> list:
+    return ["fp_text", "user", text, ["at", str(x), str(y), "0"], ["layer", "Cmts.User"]]
+
+
 #: a screw terminal, wired at the side of the triangle; its body lies more to the other side. A socket with its shield's pads in front. A pin header.
 TERMINAL = footprint("TerminalBlock_X:T_1x02_Horizontal", ((0, 0), (5, 0)), (-3, -6, 8, 5), node=(polygon((0, 5.1), (0.4, 5.7), (-0.4, 5.7)),))
 SOCKET = footprint("Connector_USB:USB_C", ((-1, -3), (1, -3)), (-5, -4, 5, 4), ("SH", -4, 3.5), ("SH", 4, 3.5), ("MP", 0, 3), ("", 0, 3.5))
 HEADER = footprint("Connector_X:H_1x02_Horizontal", ((0, 0), (0, 2.5)), (-2, -2, 11, 4.5))
+#: the libraries of sockets lower than their plugs
+LOW = ("Connector_USB", "Connector_Audio", "Connector_Video", "Connector_Card", "Connector_Coaxial")
 
 
 def to_board(at: SimpleNamespace, x: float, y: float) -> tuple:
@@ -95,6 +106,12 @@ def box_of(at: SimpleNamespace, shape: SimpleNamespace) -> SimpleNamespace:
     corners = [to_board(at, x, y) for x in (shape.courtyard.x1, shape.courtyard.x2) for y in (shape.courtyard.y1, shape.courtyard.y2)]
     xs, ys = zip(*corners)
     return SimpleNamespace(x1=min(xs), y1=min(ys), x2=max(xs), y2=max(ys))
+
+
+def pads_of(at: SimpleNamespace, shape: SimpleNamespace) -> SimpleNamespace:
+    """The box of the copper; each pad here is 0.2 mm wide and high."""
+    xs, ys = zip(*(to_board(at, pad.x, pad.y) for pad in shape.pads))
+    return SimpleNamespace(x1=min(xs) - 0.1, y1=min(ys) - 0.1, x2=max(xs) + 0.1, y2=max(ys) + 0.1)
 
 
 def design(components: list, nets: dict, expectations: tuple = (), requirements: tuple = (), stimuli: tuple = (), results: tuple = (), texts: tuple = (), swept: str = "",
@@ -366,9 +383,28 @@ class ReadingTest(unittest.TestCase):
             (footprint("TerminalBlock_X:T", *plain), None),  # no triangle: a barrier strip
             (footprint("TerminalBlock_X:T", *plain, node=(polygon((0, -5.1), (0.4, -5.7), (-0.4, -5.7)),)), None),
             (footprint("TerminalBlock_X:T", *plain, node=(polygon((0, 5), (1, 6), layer="F.Fab"), polygon((0, 5), (1, 6), kind="fp_line"), ["descr", "wires"])), None),
+            (footprint("Connector_Phoenix_SPT:PhoenixContact_SPT_1.5_2-H-3.5_1x02_P3.5mm_Horizontal", *plain), (0, 1)),  # known from its drawing: the body does not show it
+            (footprint("Connector_Card:microSD_HC_Molex_104031-0811", ((0, 0),), (-5, -2, 5, 9)), (0, -1)),
         ):
             with self.subTest(shape.lib_id, box=vars(shape.courtyard) if shape.courtyard else None):
                 self.assertEqual(precheck.opening(shape), side)
+
+    def test_the_mark_of_the_boards_edge(self) -> None:
+        """The line across the opening that the words are beside, as a point on the axis on which the connector opens."""
+        across, words = ruled(-5, 3.5, 5, 3.5), written("PCB Edge", 0, 2.2)
+        for node, mark in (
+            ((across, words), (0, 3.5)), ((words, across), (0, 3.5)), ((ruled(5, 3.5, -5, 3.5, "Cmts.User"), written("Board edge", 9, 4.9)), (0, 3.5)),
+            ((ruled(-1.5, 3.5, 1.5, 3.5), written("PCB-EDGE", 0, 3.5)), (0, 3.5)), ((ruled(-1.4, 3.5, 1.5, 3.5), words), None),  # 3 mm long at least
+            ((across, written("PCB Edge", 0, 5.1)), None), ((across,), None), ((words,), None), ((across, written("Edge", 0, 3.5)), None),
+            ((across, ruled(-5, 3.0, 5, 3.0), words), None), ((across, ruled(-5, 3.501, 5, 3.501), words), (0, 3.5)),  # two of them: which one is not said
+            ((across, ruled(-5, 9, 5, 9), ruled(2, 0, 2, 9), ruled(-5, 3, 5, 3.6), words), (0, 3.5)),  # not a line far from the words, along the opening or a slanting one
+            ((ruled(-5, 3.5, 5, 3.5, "F.SilkS"), words), None), ((ruled(-5, 3.5, 5, 3.5, "F.Fab"), words), None),
+            ((ruled(-5, 3.5, 5, 3.5, "F.Fab"), written("PCB Edge", 0, 3.45)), (0, 3.5)),  # the outline of the body is on this layer too
+        ):
+            with self.subTest(node):
+                self.assertEqual(precheck.edge_mark(footprint("Connector_USB:USB_C", ((-1, -3), (1, -3)), (-5, -4, 5, 4), node=node)), mark)
+        self.assertEqual(precheck.edge_mark(footprint("Connector_X:H", ((0, 0), (0, 2.5)), (-2, -2, 11, 4.5), node=(ruled(9, -3, 9, 5), written("PCB Edge", 8, 7)))), (9, 0))
+        self.assertIsNone(precheck.edge_mark(footprint("Connector_X:H", ((0, 0),), (-2, -2, 2, 2), node=(across, words))))  # which way it opens is not known
 
     def layout(self, connectors: dict, parts: dict | None = None, size: tuple = (43.87, 26.62), origin: tuple = (0.0, 0.0)) -> tuple:
         """The board with connectors (reference to footprint, x, y, rotation, side) and other parts (reference to x, y), and what is said of it."""
@@ -379,13 +415,14 @@ class ReadingTest(unittest.TestCase):
         vars(pcb.outline).update(width_mm=size[0], height_mm=size[1], origin_x_mm=origin[0], origin_y_mm=origin[1])
         by_name = {shape.lib_id: shape for shape in shapes.values()}
         ir = SimpleNamespace(components=components, pcb=pcb)
-        said, moved, area = precheck.openings(ir, lambda named: by_name[f"{named.library}:{named.name}"], box_of, to_board)
+        said, moved, area = precheck.openings(ir, lambda named: by_name[f"{named.library}:{named.name}"], box_of, pads_of, to_board)
         for ref, (x, y, rotation) in moved.items():  # what is promised: at an edge, open to the outside, 2 mm from it, 1 mm from everything
             old = pcb.placement(ref)
             pcb.placements[pcb.placements.index(old)] = placed(ref, x, y, rotation, old.side.value)
+        self.assertTrue(area[2] >= origin[0] + size[0] and area[3] >= origin[1] + size[1], (area, size))  # to the last digit: the other parts stay where they are
         vars(pcb.outline).update(width_mm=area[2] - area[0], height_mm=area[3] - area[1])
         boxes = {ref: vars(box_of(pcb.placement(ref), shape)) for ref, shape in shapes.items()}
-        gap = {ref: 0.1 if ref in connectors and "USB" in connectors[ref][0].lib_id else 2.0 for ref in shapes}  # a USB plug is thicker than its socket: it needs the edge
+        gap = {ref: getattr(shape, "gap", 0.1 if shape.lib_id.partition(":")[0] in LOW else 2.0) for ref, shape in shapes.items()}  # a USB plug is thicker than its socket: it needs the edge
         for ref in moved:
             box = boxes[ref]
             away = [box["x1"] - area[0], box["y1"] - area[1], area[2] - box["x2"], area[3] - box["y2"]]
@@ -394,8 +431,8 @@ class ReadingTest(unittest.TestCase):
             for other in set(boxes) - {ref}:
                 away = boxes[other]
                 self.assertGreater(max(away["x1"] - box["x2"], box["x1"] - away["x2"], away["y1"] - box["y2"], box["y1"] - away["y2"]), 1 - 1e-6, (ref, other))
-        again, nothing, same = precheck.openings(ir, lambda named: by_name[f"{named.library}:{named.name}"], box_of, to_board)
-        self.assertEqual([line for ref, line in again.items() if not line.endswith(f"edge, {gap[ref]:.1f} mm of board in front of it") and (ref in moved or "board.json" in line)], [])
+        again, nothing, same = precheck.openings(ir, lambda named: by_name[f"{named.library}:{named.name}"], box_of, pads_of, to_board)
+        self.assertEqual([line for ref, line in again.items() if f"edge, {gap[ref]:.1f} mm of board in front of it" not in line and ref in moved or "board.json" in line], [])
         self.assertEqual((nothing, same[2:]), ({}, area[2:]))
         return said, moved, area
 
@@ -408,12 +445,43 @@ class ReadingTest(unittest.TestCase):
             self.assertEqual(precheck.unfit(SimpleNamespace(components=[other, part_]), lambda named: jack), [line] if said else [], pins)
 
     def test_where_a_connector_opens_to_is_said_and_board_json_has_it_at_an_edge(self) -> None:
-        there = "; board.json has it at an edge, open to the outside"
+        there = "; the board.json of --pictures DIR has it at an edge, open to the outside"
         said, moved, area = self.layout({"J1": (TERMINAL, 15.0, 8.0), "J2": (TERMINAL, 30.0, 19.62), "J3": (HEADER, 13.0, 15.0)}, {"R1": (30.0, 6.0)})
         self.assertEqual(said, {"J1": "J1 opens to the lower edge, 13.6 mm of board in front of it" + there, "J2": "J2 opens to the lower edge, 2.0 mm of board in front of it",
                                 "J3": "J3 opens to the right edge, 19.9 mm of board in front of it" + there})
         self.assertEqual(moved["J1"], (20.0, 7.0, 180.0))  # on its spot, its back was to that edge
         self.assertEqual((area, sorted(moved)), ((0.0, 0.0, 43.87, 26.62), ["J1", "J3"]))
+        quoted = re.escape("PLACEMENT " + said["J1"].partition(", open")[0]).replace(re.escape("13.6"), r"[\d.]+")
+        self.assertRegex((SKILL / "references" / "design-file.md").read_text(encoding="utf-8"), quoted)
+
+    def test_how_far_the_edge_still_has_to_move_is_said_at_a_socket_that_marks_it(self) -> None:
+        def at_the_edge(name: str, mark: float, y: float = 22.52) -> str:
+            shape = footprint(name, ((-1, -3), (1, -3)), (-5, -4, 5, 4), node=(ruled(-5, mark, 5, mark), written("PCB Edge", 0, mark)))
+            return self.layout({"J1": (shape, 20.0, y)})[0]["J1"]
+        ending = "; before ordering, that edge has to move {} mm in, to the PCB Edge mark of its footprint"
+        self.assertEqual(at_the_edge("Connector_USB:USB_C", 3.5), "J1 opens to the lower edge, 0.1 mm of board in front of it" + ending.format(0.6))
+        self.assertEqual(at_the_edge("Connector_USB:USB_C", 4.1), "J1 opens to the lower edge, 0.1 mm of board in front of it")  # the mark is on the edge
+        self.assertEqual(at_the_edge("Connector_USB:USB_C", 4.0, 23.12), "J1 opens to the lower edge, 0.0 mm of board in front of it" + ending.format(-0.5).partition(";")[0])  # beyond it
+        self.assertEqual(at_the_edge("Connector_X:X_Horizontal", 2.0, 20.62), "J1 opens to the lower edge, 2.0 mm of board in front of it" + ending.format("4.0"))
+        self.assertEqual(at_the_edge("Connector_FFC-FPC:X_Horizontal", 2.0, 20.62), "J1 opens to the lower edge, 2.0 mm of board in front of it")  # a flat cable passes over the board
+        self.assertTrue(at_the_edge("Connector_USB:USB_C", 3.5, 12.0).endswith("mm of board in front of it; the board.json of --pictures DIR has it at an edge, open to the outside"))  # one thing after the other
+
+    def test_copper_and_printing_at_a_low_sockets_mouth_keep_it_from_the_edge(self) -> None:
+        """DRC wants 0.5 mm between copper and the board's edge, and the printing on the board."""
+        front, box = "Connector_Card:DM3D-SF", (-5, -4, 5, 4)  # this name opens to the lower side, whatever lies there
+        for gap, shape in (
+            (0.1, footprint(front, ((-1, 3.5), (1, -3)), box)), (0.3, footprint(front, ((-1, 3.7), (1, -3)), box)), (0.5, footprint(front, ((-1, -3), (1, -3)), box, ("SH", 0, 3.9))),
+            (0.1, footprint(front, ((0, 0),), box, node=(ruled(-5, 4, 5, 4, "F.SilkS"),))), (1.3, footprint(front, ((0, 0),), box, node=(ruled(-5, 5.2, 5, -4, "F.SilkS"),))),
+            (1.3, footprint(front, ((0, 0),), box, node=(ruled(-5, 1, 5, 5.2, "F.SilkS"), ruled(-5, 4.4, 5, 4.4, "F.SilkS")))), (0.1, footprint(front, ((0, 0),), box, node=(ruled(-5, 5.2, 5, 5.2, "F.Fab"),))),
+            (0.9, footprint(front, ((0, 0),), box, node=(["fp_arc", ["start", "-1", "1"], ["mid", "0", "4.8"], ["end", "1", "1"], ["layer", "F.SilkS"]],))),
+            (2.0, footprint("Connector_X:DM3D-SF_Horizontal", ((0, 3.9),), box, node=(ruled(-5, 9, 5, 9, "F.SilkS"),))),  # one that is not low keeps the 2 mm of ai-eda
+        ):
+            shape.gap = gap
+            for rotation in (0.0, 90.0, 180.0, 270.0):
+                for side in ("top", "bottom"):
+                    with self.subTest(gap=gap, rotation=rotation, side=side):
+                        said, moved, area = self.layout({"J1": (shape, 20.0, 15.0, rotation, side)}, size=(40.0, 30.0))
+                        self.assertEqual((sorted(moved), area[2:]), (["J1"], (40.0, 30.0)))
 
     def test_every_way_a_connector_can_stand_ends_open_to_the_outside(self) -> None:
         for shape in (TERMINAL, SOCKET, HEADER):
@@ -425,32 +493,78 @@ class ReadingTest(unittest.TestCase):
                             self.assertEqual(area, (5.0, 3.0, 65.0, 43.0))
                             self.assertEqual("J1" in moved, float(re.search(r", ([\d.]+) mm", said["J1"]).group(1)) > (1.1 if shape is SOCKET else 3))
 
+    def test_it_goes_to_the_nearest_free_place(self) -> None:
+        for y, rotation, parts, place in (
+            (22.0, 0.0, {"R1": (20.0, 5.0)}, (20.0, 35.9, 0.0)), (18.0, 180.0, {"R1": (20.0, 33.0)}, (20.0, 4.1, 180.0)),  # a part at the other end of the board is not in its way
+            (22.0, 0.0, {"R1": (19.0, 30.0)}, (26.5, 35.9, 0.0)), (22.0, 0.0, {"R1": (19.0, 29.8)}, (20.0, 35.9, 0.0)),  # 1 mm beside the one that is, by 0.9 mm; 1.1 mm from one above it
+            (22.0, 0.0, {"R1": (24.0, 33.0), "R2": (9.0, 33.0)}, (16.5, 35.9, 0.0)),  # between two
+        ):
+            with self.subTest(y=y, parts=parts):
+                _, moved, area = self.layout({"J1": (SOCKET, 20.0, y, rotation)}, parts, size=(60.0, 40.0))
+                self.assertEqual(area, (0.0, 0.0, 60.0, 40.0))
+                for got, wanted in zip(moved["J1"], place):
+                    self.assertAlmostEqual(got, wanted, places=6)
+
     def test_a_board_without_room_at_its_edges_grows(self) -> None:
         crowd = {f"R{n}": (3.5 + 4 * (n % 5), 3.0 + 3 * (n // 5)) for n in range(25)}  # 21 x 18 mm full of parts
         said, moved, area = self.layout({"J1": (TERMINAL, 9.0, 27.0)}, crowd, size=(23.0, 34.0))
         self.assertEqual(area, (0.0, 0.0, 23.0, 34.0))  # there is room below
         said, moved, area = self.layout({"J1": (TERMINAL, 9.0, 9.0)}, {**crowd, "R9": (3.5, 3.0)}, size=(23.0, 18.0))
         self.assertEqual((area, list(moved)), ((0.0, 0.0, 35.0, 18.0), ["J1"]))  # to the right, by the terminal's depth and a gap: less board than 12 mm more height
-        self.assertTrue(said["J1"].endswith("; board.json has it at an edge, open to the outside, on a board of 35 x 18 mm"), said)
-        less = {ref: at for ref, at in crowd.items() if at[0] < 11}  # a terminal at the right edge that is no longer there on the larger board
-        said, moved, area = self.layout({"J1": (TERMINAL, 9.0, 9.0), "J2": (TERMINAL, 18.0, 6.0, 90.0)}, less, size=(25.0, 18.0))
-        self.assertEqual((said["J2"], sorted(moved)), ("J2 opens to the right edge, 2.0 mm of board in front of it", ["J1", "J2"]))
-        self.assertGreater(area[2], 25.0)
+        self.assertTrue(said["J1"].endswith("; the board.json of --pictures DIR has it at an edge, open to the outside, on a board of 35 x 18 mm"), said)
+        less = {ref: at for ref, at in crowd.items() if at[0] < 11}  # a terminal at the right edge is no longer there on the larger board
+        said, moved, area = self.layout({"J1": (TERMINAL, 9.0, 9.0), "J2": (TERMINAL, 18.0, 10.0, 90.0)}, less, size=(25.0, 18.0))
+        self.assertEqual((said["J2"], sorted(moved), area), ("J2 opens to the right edge, 2.0 mm of board in front of it; the board.json of --pictures DIR has it at an edge, open to the outside, on a board of 35 x 18 mm",
+                                                             ["J1", "J2"], (0.0, 0.0, 35.0, 18.0)))
         long_one = footprint("TerminalBlock_X:T_1x12_Horizontal", ((0, 0), (55, 0)), (-3, -6, 58, 5), node=TERMINAL.node[2:])
         said, moved, area = self.layout({"J1": (long_one, 9.0, 9.0)}, size=(23.0, 18.0))  # longer than every edge
-        self.assertEqual((moved, area), ({}, (0.0, 0.0, 23.0, 18.0)))
-        self.assertEqual(said, {"J1": "J1 opens to the lower edge, 4.0 mm of board in front of it: turn it or move it (J1 is at 9, 9 mm, turned 0 degrees, on the 23 x 18 mm board)"})
+        self.assertEqual((list(moved), area), (["J1"], (0.0, 0.0, 65.0, 18.0)))
+        self.assertTrue(said["J1"].endswith(", on a board of 65 x 18 mm"), said)
+
+    def test_two_connectors_never_lie_on_each_other(self) -> None:
+        """The one that found no room at first was no obstacle for the other; and two deep ones on a low board made each other's room go away for ever."""
+        wide = footprint("TerminalBlock_X:T_1x04_Horizontal", ((0, 0), (15, 0)), (-3, -6, 18, 5), node=TERMINAL.node[2:])
+        crowd = {f"R{n}": (9.0 + 4 * (n % 4), 9.0 + 3 * (n // 4)) for n in range(16)}
+        said, moved, area = self.layout({"J1": (SOCKET, 15.0, 6.0, 180.0), "J2": (wide, 7.0, 22.0, 180.0)}, crowd, size=(30.0, 30.0))  # `layout` looks at the distances
+        self.assertEqual((sorted(moved), area[2] + area[3] > 60), (["J1", "J2"], True), said)
+        deep = footprint("Connector_Coaxial:SMA_EdgeMount", ((0, 0), (0, -4), (0, 4)), (-3, -6, 14, 6))
+        said, moved, area = self.layout({"J1": (deep, 24.0, 7.58), "J2": (deep, 40.0, 7.58, 180.0)}, {"R1": (32.0, 4.0), "R2": (32.0, 11.0)}, size=(62.0, 15.16))
+        self.assertEqual(sorted(moved), ["J1", "J2"])
+        self.assertLessEqual(area[2] - 62 + area[3] - 15.16, 6)
+
+    def test_on_any_board_every_connector_ends_open_to_the_outside(self) -> None:
+        number, grown = random.Random(5), 0
+        for case in range(300):
+            size, connectors, parts, taken = (number.uniform(14, 40), number.uniform(14, 40)), {}, {}, []
+            for ref in [f"J{n}" for n in range(1, number.randint(3, 9))] + [f"R{n}" for n in range(number.randint(0, 60))]:
+                shape = number.choice((TERMINAL, SOCKET, HEADER)) if ref[0] == "J" else footprint("Resistor_SMD:R", ((-1, 0), (1, 0)), (-1.5, -1, 1.5, 1))
+                at = number.uniform(0, size[0]), number.uniform(0, size[1]), number.choice((0.0, 90.0, 180.0, 270.0))
+                box = box_of(placed(ref, *at), shape)
+                if box.x1 < 0 or box.y1 < 0 or box.x2 > size[0] or box.y2 > size[1] or any(max(o.x1 - box.x2, box.x1 - o.x2, o.y1 - box.y2, box.y1 - o.y2) < 1 for o in taken):
+                    continue  # ai-eda puts no part there
+                taken.append(box)
+                (connectors if ref[0] == "J" else parts).update({ref: (shape, *at) if ref[0] == "J" else at})
+            with self.subTest(case=case):
+                _, _, area = self.layout(connectors, parts, size=size)
+                grown += area[2:] != size
+        self.assertGreater(grown, 20)
 
     def test_a_connector_plugged_from_above_or_of_another_kind_is_not_mentioned(self) -> None:
-        for name in ("Connector_X:H_1x02_Vertical", "Connector_USB:USB_A_Vertical", "TerminalBlock_X:T_Vertical", "Connector_X:H_1x02", "Resistor_THT:R_Horizontal", "Connector_Wire:W"):
-            self.assertEqual(self.layout({"J1": (footprint(name, ((0, 0),), (-2, -2, 9, 2)), 15.0, 8.0)}), ({}, {}, (0.0, 0.0, 43.87, 26.62)), name)
-        for name in ("Connector_USB:USB_C", "Connector_X:H_RightAngle", "Connector_X:Right_Angle", "TerminalBlock:T", "Connector_RJ:RJ45", "Connector_X:x_horizontal"):
-            said, moved, _ = self.layout({"J1": (footprint(name, ((0, 0),), (-2, -2, 2, 2)), 15.0, 8.0)})
+        for name, descr in (("Connector_X:H_1x02_Vertical", ""), ("Connector_USB:USB_A_Vertical", ""), ("TerminalBlock_X:T_Vertical", ""), ("Connector_X:H_1x02", "horizontal"), ("Resistor_THT:R_Horizontal", ""),
+                            ("Connector_Wire:W", ""), ("Connector_Coaxial:SMA", ""), ("Connector_USB:USB_C", "USB TYPE C, VERT RCPT"), ("Connector_USB:USB_C", "vertical, SMT"), ("Connector_Card:SIM", "Hinge Type"),
+                            ("Connector_Card:SIM_Hinged", ""), ("Connector_Card:SD", "SD card device PCB layout")):
+            self.assertEqual(self.layout({"J1": (footprint(name, ((0, 0),), (-2, -2, 9, 2), descr=descr), 15.0, 8.0)}), ({}, {}, (0.0, 0.0, 43.87, 26.62)), (name, descr))
+        for name, descr in (("Connector_USB:USB_C", "without a word"), ("Connector_X:H_RightAngle", ""), ("Connector_X:Right_Angle", ""), ("TerminalBlock:T", ""), ("Connector_RJ:RJ45", ""), ("Connector_X:x_horizontal", ""),
+                            ("Connector_BarrelJack:B", ""), ("Connector_Audio:J", ""), ("Connector_Card:C", ""), ("Connector_Video:H", ""), ("Connector_Video:H_VerticalRightAngle", "Vertical Right Angle"), ("Connector_Coaxial:SMA_EdgeMount", ""),
+                            ("Connector_X:D_Edge_Mount", ""), ("Connector_USB:USB_C", "for convertors")):
+            said, moved, _ = self.layout({"J1": (footprint(name, ((0, 0),), (-2, -2, 2, 2), descr=descr), 15.0, 8.0)})
             self.assertEqual((said, moved), ({"J1": "J1: its footprint does not show which way it opens (J1 is at 15, 8 mm, turned 0 degrees, on the 43.87 x 26.62 mm board)"}, {}), name)
+            said, moved, _ = self.layout({"J1": (footprint(name, ((0, 0),), (-2, -2, 9, 2), descr=descr), 15.0, 8.0)}, {"R1": (3.0, 3.0)})  # `layout` looks at the distance to the edge, by its library
+            self.assertEqual(list(moved), [] if name == "TerminalBlock:T" else ["J1"], (name, said))
         ir = SimpleNamespace(components=[SimpleNamespace(ref="J1", footprint=None), SimpleNamespace(ref="J2", footprint=SimpleNamespace(library="Connector_USB", name="USB_C"))], pcb=board(placements=[placed("J1", 1, 1)]))
-        self.assertEqual(precheck.openings(ir, None, None, None)[:2], ({}, {}))  # no footprint; not placed
+        self.assertEqual(precheck.openings(ir, None, None, None, None)[:2], ({}, {}))  # no footprint; not placed
         ir.pcb.placements.append(placed("J2", 1, 1))
-        self.assertEqual(precheck.openings(ir, lambda named: SOCKET, lambda at, shape: None, None)[:2], ({}, {}))  # nothing of it on the board
+        self.assertEqual(precheck.openings(ir, lambda named: SOCKET, lambda at, shape: None, None, None)[:2], ({}, {}))  # nothing of it on the board
 
     def test_the_tools_note_about_the_opening_is_kept_for_a_part_that_is_not_mentioned(self) -> None:
         note = "UNVERIFIED: J1 mating direction requires mechanical intent"
@@ -489,6 +603,7 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(precheck.unlabelled_pins(said.partition("; silkscreen: pin")[0], design([], {}), place), [])
         other = said.replace("TB1.1 V+", "J_PWR1.1 V+").replace("TB1.2 GND", "Jx2.2 GND")
         self.assertIn("at J_PWR1.1 V+ (pad at 17.21, 20.5 mm), Jx2.2 GND (pad at 17.21, 21.5 mm), TB2.10 COIL_SW (", precheck.unlabelled_pins(other, design([], {}), place)[0])
+        self.assertIn("TB1.1 V+ (pad at 17.21, 20.5 mm), TB1.2 I2C:SDA (pad at 17.21, 21.5 mm), TB2.10 ", precheck.unlabelled_pins(said.replace("TB1.2 GND", "TB1.2 I2C:SDA"), design([], {}), place)[0])
         self.assertIn("at TB1.1 V+ (its footprint has no such pad), TB1.2 GND (pad at ", precheck.unlabelled_pins(said, design([], {}), lambda ref, number: place(ref, number) if number != "1" else None)[0])
 
     def test_a_violation_is_one_line_with_its_places(self) -> None:
@@ -545,6 +660,17 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(lines[2:5], ["SPICE PASS: ran", "PLACEMENT C2: unassociated", "PLACEMENT UNVERIFIED: J1 mating direction requires mechanical intent (J1 is at 5, 6 mm, turned 0 degrees, on the 43.87 x 26.62 mm board)"])
         self.assertTrue(lines[5].startswith("PLACEMENT no printed label at J1.1 VIN (pad at 17.21, 20.5 mm) on the "), lines[5])
         self.assertEqual(lines[6:], ["BOARD 43.87 x 26.62 mm, 2 copper layers, no tracks", "ERC PASS: 0", "DRC PASS: 0"])
+
+    def test_a_part_that_feeds_a_net_is_named_for_its_heat(self) -> None:
+        """Its dissipation is in no check of ai-eda: the file does not fail for it, and nobody would think of it."""
+        regulator = part("U1", "LD1117V33", "X", pins=(("1", "GND", "power_in"), ("2", "VO", "power_out"), ("3", "VI", "power_in"), ("4", "VO", "power_out"), ("5", "NC", "power_out")), symbol="Regulator_Linear:LD1117")
+        reference = part("U2", "", "X", pins=(("1", "K", "power_out"), ("2", "A", "passive")), symbol="Reference_Voltage:LM4040")
+        socket = part("J1", "USB", pins=(("1", "VBUS", "power_out"),), exclude=True, symbol="Connector:USB_A")
+        nets = {"+5V": ["J1.1", "U1.3"], "+3V3": ["U1.2", "U1.4"], "GND": ["U1.1", "U2.2"], "VREF": ["U2.1"]}
+        lines, bad = self.look(design([regulator, reference, socket], nets))
+        said = "feeds {}: no check computes how hot it gets; work it out and tell the user"
+        self.assertEqual(([line for line in lines if line.startswith("HEAT")], bad), ([f"HEAT U1 LD1117V33 {said.format('+3V3 and NO NET')}", f"HEAT U2 {said.format('VREF')}"], []))
+        self.assertIn("| `HEAT` |", (SKILL / "references" / "design-file.md").read_text(encoding="utf-8"))
 
     def test_where_a_connector_opens_to_stands_in_place_of_the_tools_note(self) -> None:
         note = "UNVERIFIED: {} mating direction requires mechanical intent"
@@ -700,7 +826,7 @@ class RealRunTest(unittest.TestCase):
             part.update(symbol="Connector:Screw_Terminal_01x03", footprint="TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-3_1x03_P5.00mm_Horizontal")
             code, out, err = self.check(tmp, wired, "--pictures", str(look), "--answer", "pcb.placement_policy=functional")
             self.assertEqual((code, err), (0, ""), out)
-            self.assertRegex(out, r"\nPLACEMENT J1 opens to the \w+ edge, \d\d\.\d mm of board in front of it; board\.json has it at an edge, open to the outside")
+            self.assertRegex(out, r"\nPLACEMENT J1 opens to the \w+ edge, \d\d\.\d mm of board in front of it; the board\.json of --pictures DIR has it at an edge, open to the outside")
             wired["board"] = json.loads((look / "board.json").read_text(encoding="utf-8"))  # as it is: the `board` section of the same file
             code, out, err = self.check(tmp, wired)
             self.assertEqual((code, err), (0, ""), out)
@@ -715,6 +841,59 @@ class RealRunTest(unittest.TestCase):
             self.assertEqual((code, err), (1, ""), out)
             self.assertIn("\nPADS J1: Connector_Audio:Jack_3.5mm_PJ320D_Horizontal has the pads R1, R2, S, T, the symbol the pins R, S, T; not on both: R, R1, R2\n", out)
             self.assertNotIn("\nBOARD", out)
+
+    def test_the_side_the_gap_and_the_mark_of_real_connectors(self) -> None:
+        """KiCad's own footprints, one for every kind of name the rules go by, and some of those whose body lies on another side: as their drawings show them."""
+        shown = {  # the side it opens to, its distance to the edge there, the place of its PCB Edge mark; None: plugged from above
+            "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2_1x02_P5.00mm_Horizontal": [[0, 1], 2.0, None],
+            "Connector_Phoenix_SPT:PhoenixContact_SPT_1.5_2-H-3.5_1x02_P3.5mm_Horizontal": [[0, 1], 2.0, None],
+            "Connector_USB:USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal": [[0, 1], 0.1, [0, 3.4]],
+            "Connector_USB:USB_A_Molex_48037-2200_Horizontal": [[1, 0], 0.1, [-5.62, 0]],
+            "Connector_BarrelJack:BarrelJack_Horizontal": [[-1, 0], 2.0, None],
+            "Connector_Audio:Jack_3.5mm_PJ320D_Horizontal": [[-1, 0], 0.1, None],
+            "Connector_Audio:Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal": [[0, -1], 0.1, None],
+            "Connector_RJ:RJ45_Amphenol_54602-x08_Horizontal": [[0, 1], 2.0, None],
+            "Connector_Card:microSD_HC_Hirose_DM3AT-SF-PEJM5": [[0, 1], 0.1, None],
+            "Connector_Card:microSD_HC_Molex_104031-0811": [[0, -1], 0.1, None],
+            "Connector_Card:microSD_HC_Hirose_DM3D-SF": [[0, 1], 0.445, None],
+            "Connector_Card:microSD_HC_Wuerth_693072010801": [[0, -1], 1.21, None],
+            "Connector_Video:HDMI_A_Amphenol_10029449-x01xLF_Horizontal": [[0, 1], 0.1, [0, 3.5]],
+            "Connector_Coaxial:SMA_Amphenol_132289_EdgeMount": [[1, 0], 0.1, None],
+            "Connector_Dsub:DSUB-9_Pins_EdgeMount_P2.77mm": [[0, 1], 2.0, [0, 1.99]],
+            "Connector:Conn_C14_Receptacle_RightAngle_Schurter_DD21.01xx": [[0, 1], 2.0, None],
+            "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Horizontal": [[1, 0], 2.0, None],
+            "Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal": [[0, 1], 2.0, None],
+            "Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical": None,
+            "Connector_USB:USB_C_Receptacle_GCT_USB4115-03-C": None,
+            "Connector_Card:microSD_HC_Molex_47219-2001": None,
+        }
+        code = """
+import importlib.util, json, sys
+from ai_eda.ir import BoardSide, LibraryRef, Placement
+from ai_eda.tools.kicad import KicadLibrary
+from ai_eda.tools.kicad.geometry import footprint_bbox, pads_bbox, to_board
+spec = importlib.util.spec_from_file_location("precheck", sys.argv[1])
+precheck = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(precheck)
+library, said = KicadLibrary(), {}
+for name in json.loads(sys.argv[2]):
+    try:
+        shape = library.load_footprint(LibraryRef(library=name.partition(":")[0], name=name.partition(":")[2]))
+    except Exception:
+        continue
+    said[name] = None
+    if precheck.SIDEWAYS.match(name) and not precheck.FROM_ABOVE.search(f"{name} {shape.descr}"):
+        at = Placement.model_construct(component_ref="J1", x_mm=90.0, y_mm=70.0, rotation_deg=90.0, side=BoardSide.TOP)
+        edge, box = precheck.facing(at, shape, to_board), footprint_bbox(at, shape)
+        gap = precheck.behind(edge, at, shape, (0.0, 0.0, 200.0, 150.0), (box.x1, box.y1, box.x2, box.y2), pads_bbox(at, shape), to_board)
+        said[name] = [precheck.opening(shape), round(gap, 3) if precheck.LOW.match(name) else 2.0, precheck.edge_mark(shape)]
+print(json.dumps(said))
+"""
+        done = subprocess.run([precheck.ai_eda_python(precheck.on_path("ai-eda")), "-c", code, str(SCRIPT), json.dumps(list(shown))], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        said = json.loads(done.stdout)
+        self.assertGreater(len(said), len(shown) - 4)  # a later library may name one differently
+        self.assertEqual(said, {name: facts for name, facts in shown.items() if name in said})
 
     def test_a_wrong_file_is_found_before_anyone_confirms_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

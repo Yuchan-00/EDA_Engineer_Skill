@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import itertools
 import json
 import ntpath
 import os
@@ -54,8 +55,12 @@ VARIABLE = re.compile(r"Device:(?:R_Potentiometer|R_Trim|R_Variable|R_Photo|Ther
 CAPACITOR, COIL, DIODE = re.compile(r"Device:C(?:_|$)"), re.compile(r"Device:L(?:_|$)"), re.compile(r"Device:D(?:_|$)|Diode:")
 #: symbols of parts that take their voltage from a supply net and give it none
 CONSUMER = re.compile(r"(?:Diode|LED|Motor|Relay\w*|Switch|Jumper):|Device:(?!Battery|Solar|D_Bridge|Transformer|Thermocouple|Peltier|Q_)")
-#: footprints of connectors that are plugged or wired from the side, unless their name says `Vertical`
-SIDEWAYS = re.compile(r"TerminalBlock|Connector_(?:USB|BarrelJack|Audio|RJ|Card|Video):|Connector.*(?:Horizontal|Right.?Angle)", re.I)
+#: footprints of connectors that are plugged or wired from the side, and the words in their name or description that say from above
+SIDEWAYS = re.compile(r"TerminalBlock|Connector_(?:USB|BarrelJack|Audio|RJ|Card|Video):|Connector.*(?:Horizontal|Right.?Angle|Edge.?Mount)", re.I)
+FROM_ABOVE = re.compile(r"vertical(?!.?right)|\bvert\b|hinge|SD card device", re.I)
+#: those of KiCad 10 whose body does not lie on the side they open to (x, y downwards), and that side, as their drawings show it
+DRAWN = {"Connector_Phoenix_SPT:": (0, 1), "DD21.01": (0, 1), "SJ-3523-SMT": (0, -1), "SJ1-3533NG": (0, -1), "NRJ3HF-1": (1, 0), "NMJ6HCD3": (1, 0),
+         "104168-1620": (0, 1), "DM3D-SF": (0, 1), "104031-0811": (0, -1), "693072010801": (0, -1)}
 #: the edges of the board, each the former after a quarter turn as ai-eda and KiCad count it
 EDGES = ("right", "upper", "left", "lower")
 #: sockets so low that the thicker plug needs the board's edge itself; any other connector takes its plug or wire over the 2 mm ai-eda keeps there
@@ -342,6 +347,17 @@ def joined_in_simulation_only(ir) -> tuple[list[str], list[str]]:
     return apart, look
 
 
+def heating(ir) -> list[str]:
+    """The ICs that feed a net (a pin of the library's type ``power_out``), a regulator above all: ai-eda computes the heat of a resistor and
+    of a transistor, never that of an IC."""
+    net_of, lines = nets_of_pins(ir), []
+    for part in ir.components:
+        fed = sorted({net_of.get((part.ref, pin.number), "NO NET") for pin in part.pins if pin.electrical_type == "power_out"})
+        if fed and not (part.symbol is not None and part.symbol.library.startswith("Connector")):
+            lines.append(f"{' '.join(filter(None, (part.ref, part.value)))} feeds {' and '.join(fed)}: no check computes how hot it gets; work it out and tell the user")
+    return lines
+
+
 def requirements_not_given(ir) -> list[str]:
     """The requirement ids the file names that no answer created: in the project's run they are typed with --answer."""
     named = [r for item in (*ir.components, *ir.nets) for r in item.serves_requirements]
@@ -362,8 +378,11 @@ def opening(footprint) -> tuple[int, int] | None:
     """The side of a library footprint (x, y downwards) at which the plug or the wires go in, or ``None`` when it does not show.
 
     A terminal block is wired at the side of the triangle the library prints at pin 1. The body of any other connector lies on that side of its
-    contacts: so it is on each of the 149 footprints of KiCad 10 that mark the board's edge and whose body lies 1 mm or more to one side.
+    contacts, but for those of ``DRAWN``: compared with a drawing of every series of KiCad 10.0.9 that is plugged or wired from the side.
     """
+    drawn = next((side for named, side in DRAWN.items() if named in footprint.lib_id), None)
+    if drawn is not None:
+        return drawn
     contacts, box = [pad for pad in footprint.pads if pad.number not in ("", "MP", "SH")], footprint.courtyard
     if not contacts or box is None:
         return None
@@ -376,6 +395,26 @@ def opening(footprint) -> tuple[int, int] | None:
     if max(abs(x), abs(y)) < 1:
         return None
     return (1 if x > 0 else -1, 0) if abs(x) > abs(y) else (0, 1 if y > 0 else -1)
+
+
+def edge_mark(footprint) -> tuple[float, float] | None:
+    """The point, in line with its origin, at which a footprint marks the edge of the board: the one line across its opening beside the words
+    ``PCB Edge``. ``None`` where the library draws none, or more than one."""
+    side, words, lines = opening(footprint), [], []
+    axis = 0 if side is not None and side[0] else 1
+    for node in footprint.node:
+        if isinstance(node, list) and node[0] in ("fp_text", "fp_line"):
+            of = {entry[0]: entry[1:] for entry in node if isinstance(entry, list)}
+            if node[0] == "fp_text" and re.search(r"\b(?:pcb|board)[ _-]?edge\b", node[2], re.I):
+                words.append(float(of["at"][axis]))
+            elif node[0] == "fp_line":
+                start, end = ([float(number) for number in of[key]] for key in ("start", "end"))
+                if start[axis] == end[axis] and abs(start[1 - axis] - end[1 - axis]) >= 3:
+                    lines.append((start[axis], {"Dwgs.User": 1.5, "Cmts.User": 1.5, "F.Fab": 0.1}.get(of["layer"][0], -1)))  # how near its words are
+    marked = {round(at, 2) for at, near in lines for word in words if abs(at - word) <= near}
+    if side is None or len(marked) != 1:
+        return None
+    return (marked.pop(), 0) if axis == 0 else (0, marked.pop())
 
 
 def place_of(placed, outline) -> str:
@@ -400,57 +439,76 @@ def in_front(edge: str, box: tuple[float, ...], area: tuple[float, ...]) -> floa
     return {"left": box[0] - area[0], "upper": box[1] - area[1], "right": area[2] - box[2], "lower": area[3] - box[3]}[edge]
 
 
+def behind(edge: str, placed, footprint, area: tuple[float, ...], box: tuple[float, ...], copper, to_board) -> float:
+    """How far behind that edge a low connector (one of ``LOW``) in ``box`` stays: 0.1 mm, or more where its ``copper`` or its printed lines
+    are at its mouth. DRC asks 0.5 mm for copper, and printing on the board."""
+    printed = [to_board(placed, float(entry[1]), float(entry[2])) * 2 for node in footprint.node if node[0] in ("fp_line", "fp_arc") and ["layer", "F.SilkS"] in node
+               for entry in node if entry[0] in ("start", "mid", "end")]
+    ahead = [(0.5, (copper.x1, copper.y1, copper.x2, copper.y2)), *((0.1, line) for line in printed)]
+    return max(0.1, *(needs + in_front(edge, box, area) - in_front(edge, reach, area) for needs, reach in ahead))
+
+
 def edge_place(edge: str, gap: float, box: tuple[float, ...], others: list[tuple[float, ...]], area: tuple[float, ...]) -> tuple[int, tuple[float, ...]] | None:
     """The nearest free place at an edge of the ``area`` for a connector in ``box`` that opens to ``edge``, and the quarter turns after which it
     opens to the outside there, ``gap`` behind the edge. Else it keeps ai-eda's distances: 2 mm to an edge, 1 mm to the next part."""
-    x, y, found = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, []
+    middle, found = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), []
     for quarters in range(4):
-        half_x, half_y = ((box[2] - box[0]) / 2, (box[3] - box[1]) / 2)[::-1 if quarters % 2 else 1]
+        half = ((box[2] - box[0]) / 2, (box[3] - box[1]) / 2)[::-1 if quarters % 2 else 1]
         to_edge = EDGES[(EDGES.index(edge) + quarters) % 4]
         keep = {**dict.fromkeys(EDGES, 2.0), to_edge: gap}
-        left, upper = area[0] + keep["left"] + half_x, area[1] + keep["upper"] + half_y
-        right, lower = area[2] - keep["right"] - half_x, area[3] - keep["lower"] - half_y
-        if left > right or upper > lower:
+        first = area[0] + keep["left"] + half[0], area[1] + keep["upper"] + half[1]
+        last = area[2] - keep["right"] - half[0], area[3] - keep["lower"] - half[1]
+        if first[0] > last[0] or first[1] > last[1]:
             continue
-        along_x = [left + step / 2 for step in range(int(2 * (right - left)) + 1)] + [min(max(x, left), right)]
-        along_y = [upper + step / 2 for step in range(int(2 * (lower - upper)) + 1)] + [min(max(y, upper), lower)]
-        for to_x, to_y in {"left": [(left, at) for at in along_y], "right": [(right, at) for at in along_y],
-                           "upper": [(at, upper) for at in along_x], "lower": [(at, lower) for at in along_x]}[to_edge]:
-            place = to_x - half_x, to_y - half_y, to_x + half_x, to_y + half_y
-            if all(max(other[0] - place[2], place[0] - other[2], other[1] - place[3], place[1] - other[3]) > 1 - 1e-6 for other in others):
-                found.append(((to_x - x) ** 2 + (to_y - y) ** 2, quarters, place))
+        along = 0 if to_edge in ("upper", "lower") else 1  # the axis on which it can move at that edge, and where it is on the other one
+        across = (first if to_edge in ("left", "upper") else last)[1 - along]
+        taken = [(other[along] - 1 - half[along], other[along + 2] + 1 + half[along]) for other in others
+                 if max(other[1 - along] - across, across - other[3 - along]) < half[1 - along] + 1 - 1e-6]
+        nearest = min(max(middle[along], first[along]), last[along])
+        for at in {nearest, *(end for ends in taken for end in ends if first[along] <= end <= last[along])}:
+            if not any(low + 1e-6 < at < high - 1e-6 for low, high in taken):
+                at_x, at_y = (at, across)[::-1 if along else 1]
+                found.append(((at_x - middle[0]) ** 2 + (at_y - middle[1]) ** 2, quarters, (at_x - half[0], at_y - half[1], at_x + half[0], at_y + half[1])))
     return min(found)[1:] if found else None
 
 
-def outwards(faces: dict[str, tuple[str, float]], places: dict[str, tuple[float, float, float]], boxes: dict[str, tuple[float, ...]],
-             area: tuple[float, ...]) -> tuple[dict[str, tuple[float, float, float]], tuple[float, ...]]:
-    """New places (x, y, rotation) for the connectors of ``faces`` (reference to the edge it opens to and the gap it may have there) that have
-    1 mm more in front of them: at an edge, open to the outside. And the board's ``area``: it grows where one finds no room. The other parts stay."""
+def settled(faces: dict[str, tuple[str, float]], places: dict[str, tuple[float, float, float]], boxes: dict[str, tuple[float, ...]],
+            area: tuple[float, ...]) -> dict[str, tuple[float, float, float]] | None:
+    """New places (x, y, rotation) on a board of that ``area`` for the connectors of ``faces`` (reference to the edge it opens to and the gap it
+    may have there) that have 1 mm more in front of them: each at an edge, open to the outside. ``None`` when one finds no room."""
     inside = [ref for ref, (edge, gap) in faces.items() if in_front(edge, boxes[ref], area) > gap + 1]
     moved, others = {}, [box for ref, box in boxes.items() if ref not in inside]
     for ref in inside:
         (edge, gap), box, (x, y, rotation) = faces[ref], boxes[ref], places[ref]
         found = edge_place(edge, gap, box, others, area)
         if found is None:
-            deep = 1 + (box[2] - box[0] if edge in ("left", "right") else box[3] - box[1])
-            for larger in sorted([(*area[:2], area[2] + deep, area[3]), (*area[:3], area[3] + deep)], key=lambda it: (it[2] - it[0]) * (it[3] - it[1])):
-                if edge_place(edge, gap, box, others, larger) is not None:
-                    return outwards(faces, places, boxes, larger)  # from the start: what was at that edge no longer is
-            continue  # longer than the board's edges
+            return None
         quarters, place = found
         dx, dy = x - (box[0] + box[2]) / 2, y - (box[1] + box[3]) / 2
         for _ in range(quarters):
             dx, dy = dy, -dx
         moved[ref] = (place[0] + place[2]) / 2 + dx, (place[1] + place[3]) / 2 + dy, (rotation + 90 * quarters) % 360
         others.append(place)
-    return moved, area
+    return moved
 
 
-def openings(ir, load, box_of, to_board) -> tuple[dict[str, str], dict[str, tuple[float, float, float]], tuple[float, ...]]:
+def outwards(faces: dict[str, tuple[str, float]], places: dict[str, tuple[float, float, float]], boxes: dict[str, tuple[float, ...]],
+             area: tuple[float, ...]) -> tuple[dict[str, tuple[float, float, float]], tuple[float, ...]]:
+    """The places of ``settled``, all other parts staying, and the board's ``area`` with them: larger by the fewest mm, width and height
+    together, that give every connector room (there is always such a size: on a long enough edge beyond all other parts)."""
+    for more in itertools.count(0, 2):
+        larger = [(*area[:2], area[2] + wider, area[3] + (more - wider)) for wider in range(0, more + 1, 2)]
+        for size in sorted(larger, key=lambda it: (it[2] - it[0]) * (it[3] - it[1])):
+            moved = settled(faces, places, boxes, size)
+            if moved is not None:
+                return moved, size
+
+
+def openings(ir, load, box_of, pads_of, to_board) -> tuple[dict[str, str], dict[str, tuple[float, float, float]], tuple[float, ...]]:
     """What to say of each connector that is plugged or wired from the side: the edge it opens to and how much board is in front of it there,
     which no check of ai-eda looks at. And, for board.json, the places and the board's area with which all of them open to the outside.
     The functions are those of ai-eda's library and geometry."""
-    outline, said, faces, places, boxes = ir.pcb.outline, {}, {}, {}, {}
+    outline, said, faces, marks, places, boxes = ir.pcb.outline, {}, {}, {}, {}, {}
     area = outline.origin_x_mm, outline.origin_y_mm, outline.origin_x_mm + outline.width_mm, outline.origin_y_mm + outline.height_mm
     for part in ir.components:
         placed = ir.pcb.placement(part.ref)
@@ -461,19 +519,23 @@ def openings(ir, load, box_of, to_board) -> tuple[dict[str, str], dict[str, tupl
         if box is None:  # neither pads nor a courtyard
             continue
         places[part.ref], boxes[part.ref] = (placed.x_mm, placed.y_mm, placed.rotation_deg), (box.x1, box.y1, box.x2, box.y2)
-        if SIDEWAYS.match(name) and "vertical" not in name.lower():
+        if SIDEWAYS.match(name) and not FROM_ABOVE.search(f"{name} {footprint.descr}"):
             edge = facing(placed, footprint, to_board)
             if edge is None:
                 said[part.ref] = f"{part.ref}: its footprint does not show which way it opens {place_of(placed, outline)}"
             else:
-                faces[part.ref] = edge, 0.1 if LOW.match(name) else 2.0
+                gap = behind(edge, placed, footprint, area, boxes[part.ref], pads_of(placed, footprint), to_board) if LOW.match(name) else 2.0
+                faces[part.ref], mark = (edge, gap), edge_mark(footprint)
+                if mark is not None and "FFC-FPC" not in name:  # a flat cable passes over the board
+                    marks[part.ref] = in_front(edge, to_board(placed, *mark) * 2, area)
     moved, new_area = outwards(faces, places, boxes, area)
-    there = "; board.json has it at an edge, open to the outside" + (f", on a board of {new_area[2] - new_area[0]:g} x {new_area[3] - new_area[1]:g} mm" if new_area != area else "")
-    for ref, (edge, gap) in faces.items():
-        room = in_front(edge, boxes[ref], area)
-        said[ref] = f"{ref} opens to the {edge} edge, {max(room, 0):.1f} mm of board in front of it"
-        if room > gap + 1:
-            said[ref] += there if ref in moved else f": turn it or move it {place_of(ir.pcb.placement(ref), outline)}"
+    size = f", on a board of {new_area[2] - new_area[0]:g} x {new_area[3] - new_area[1]:g} mm" if new_area != area else ""
+    for ref, (edge, _) in faces.items():
+        said[ref] = f"{ref} opens to the {edge} edge, {max(in_front(edge, boxes[ref], area), 0):.1f} mm of board in front of it"
+        if ref in moved:
+            said[ref] += f"; the board.json of --pictures DIR has it at an edge, open to the outside{size}"
+        elif marks.get(ref, 0) > 0.05:
+            said[ref] += f"; before ordering, that edge has to move {marks[ref]:.1f} mm in, to the PCB Edge mark of its footprint"
     return said, moved, new_area
 
 
@@ -493,7 +555,7 @@ def unlabelled_pins(message: str, ir, place) -> list[str]:
     if skipped is None:
         return []
     labelled = {text.component_ref for text in ir.pcb.silkscreen if text.kind == "user"}
-    pins = [(pin, place(*pin[:2])) for pin in re.findall(r"(?:^|; )([A-Za-z]\w*\d)\.(\S+) ([^:;]+):", skipped.group(1)) if pin[0] not in labelled]
+    pins = [(pin, place(*pin[:2])) for pin in re.findall(r"(?:^|; )([A-Za-z]\w*\d)\.(\S+) (\S+): ", skipped.group(1)) if pin[0] not in labelled]
     where = ", ".join("{}.{} {}".format(*pin) + (" (its footprint has no such pad)" if at is None else " (pad at {:g}, {:g} mm)".format(*at)) for pin, at in pins)
     return [f"no printed label at {where} on the {ir.pcb.outline.width_mm:g} x {ir.pcb.outline.height_mm:g} mm board: print it with board.silk_texts, or tell the user which pad is which"] if pins else []
 
@@ -532,7 +594,7 @@ def violations(result) -> list[str]:
 def readings(ir) -> tuple[list[str], list[str]]:
     """What the file itself says, before any stage runs, as lines to print, and what of it keeps the file from passing."""
     (different, unread), (apart, look), missing = value_texts(ir), joined_in_simulation_only(ir), requirements_not_given(ir)
-    lines = [f"VALUE {line}" for line in different + unread] + [f"OPEN {line}" for line in apart] + [f"OPEN? {line}" for line in look]
+    lines = [f"VALUE {line}" for line in different + unread] + [f"OPEN {line}" for line in apart] + [f"OPEN? {line}" for line in look] + [f"HEAT {line}" for line in heating(ir)]
     if missing:
         lines.append(f"REQUIREMENTS the file names and no --answer gave here: {', '.join(missing)}. Give the answers the project's run gets.")
     return lines, ["value texts"] * bool(different) + ["open on the board"] * bool(apart) + ["requirements not given"] * bool(missing)
@@ -578,7 +640,7 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None) -> int
     from ai_eda.design.design_file import DesignFileError, load_design_file
     from ai_eda.ir import CircuitIR
     from ai_eda.tools.kicad import KicadCli, KicadLibrary
-    from ai_eda.tools.kicad.geometry import footprint_bbox, pad_copper_center, to_board
+    from ai_eda.tools.kicad.geometry import footprint_bbox, pad_copper_center, pads_bbox, to_board
     from ai_eda.tools.spice import NgspiceShared
     from ai_eda.workflow import Orchestrator, Stage
 
@@ -646,7 +708,7 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None) -> int
         if outcomes["SPICE"].status is not outcome.status:
             tell(simulated(ir, outcomes["SPICE"]))
         built = ir.pcb is not None and ir.pcb.outline is not None and bool(ir.pcb.placements)
-        opens, moved, area = openings(ir, library.load_footprint, footprint_bbox, to_board) if built else ({}, {}, ())
+        opens, moved, area = openings(ir, library.load_footprint, footprint_bbox, pads_bbox, to_board) if built else ({}, {}, ())
         tell(laid_out(ir, outcomes, pad_place, opens))
         if pictures is not None:
             try:

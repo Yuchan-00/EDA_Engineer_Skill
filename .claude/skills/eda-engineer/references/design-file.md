@@ -25,8 +25,8 @@ ai-eda run ./hp/ir.json --design ./hp_design.json --answer confirm_design=yes --
 - Every requirement the circuit serves is typed as an answer with its unit (`--answer highpass_cutoff="1 kHz"`); any
   key works, and it becomes the requirement id `req.<key>`. Each one must be named in the `serves_requirements` of a
   part or a net, spelled exactly, or the review FAILs; a misspelled id is not refused.
-- A typed requirement keeps its first value. To correct one before the confirmation: `--answer leave_out=<key>` in one
-  run, the new value in the next (both in one run do not work).
+- A typed requirement keeps its first value: write one in words in the language of the reports. To correct one before the
+  confirmation: `--answer leave_out=<key>` in one run, the new value in the next (both in one run do not work).
 - Give `--design` with the same file on the run that shows the table and on the run that confirms it. Without it the
   confirming run looks for a template instead and the file is not applied. The confirming run also needs the `pcb.*`
   answers of the pre-check: without `pcb.placement_policy` it builds the default board, for good and without a word.
@@ -49,6 +49,7 @@ background. `--answer pcb.routing=skip` leaves the tracks out for a first look (
 | `VALUE` | the `value` text and the simulated `spice.value` differ (the tool never compares them: the wrong part would be ordered). Not counted: a text that is not read as a number, a trimmer, a thermistor, a ferrite bead: compare them yourself |
 | `OPEN` | the simulation has a supply, a load, a button or a link that the board has not, and every check PASSes: no part left out of the simulation can be what that stimulus or element stands for. Mostly a connector is missing; also a 0 V stimulus that joins two nets, or a pin on another net that the model calls `gnd` |
 | `OPEN?` | the same, not counted: the line says when it is right (`right if +5V gets its voltage through L1`). If that is not your circuit, a part is missing |
+| `HEAT` | an IC that feeds a net, a regulator above all. Not counted, and no check computes how hot it gets: work it out ("Heat" below) |
 | `REQUIREMENTS` | ids the file names and no `--answer` gave here: give the same answers as in the project's run |
 | `PADS` | a part whose symbol's pins are not its footprint's pads: the tool builds no board with it, so the pre-check ends after the simulation |
 | `SPICE` | every expectation with its measured value |
@@ -148,8 +149,9 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
 - `spice.device` is R, C, L, V, I, D, Q, M, X (subcircuit), T or P. D, Q, M and X need `model_name` and a verbatim
   `model_card` (`.model` / `.subckt` text, no `.include`; plain ASCII without quote, apostrophe or backtick, its comments too,
   else SPICE FAILs, measured) and `model_source` naming where the card comes from (the manufacturer's model file, its URL or
-  file name and hash). Datasheet first holds for cards: never present a card written from memory as the part's. A card
-  without `model_source` is still simulated, but everything it decides stays NOT_VERIFIED.
+  file name and hash). Reasons, rationales and `model_source` may be in the user's language. Datasheet first holds for cards:
+  never present a card written from memory as the part's. Without `model_source` it is still simulated, but everything it
+  decides stays NOT_VERIFIED.
 - A generic model (KiCad's `kicad_builtin_opamp`, a plain `.model D`) shows that the circuit's topology works, not
   that the chosen part does: its PASS says nothing about that part's offset, bandwidth, noise, saturation or ratings.
   Name it as generic in `model_source` and in the part's `description` (the reports and the BOM print that one), and say
@@ -228,6 +230,11 @@ Any stimulus may add the param `ac` (a magnitude, normally 1.0); an `ac` analysi
 
 - An oscillator has no steady state to start a `tran` from (`gmin stepping failed`): let its supply rise from 0 V with a `pwl`
   (`[[0, 0], [1e-4, 5]]`), or set `"uic": true` (both measured with a 555).
+- `gmin stepping` in the message of a circuit that does not oscillate: ngspice did not find the DC point at once, and the analysis
+  FAILs even if it then did (measured). With a regulator the cause was a card that is a current source with a limit; a voltage
+  behind 50 mohm that falls above the current limit PASSes, here for 3.3 V, a dropout of 1.2 V and 1 A (`vi vss vo`):
+  `Bset nset vss V = max(0, min(3.3, V(vi,vss) - 1.2)) - 20 * max(0, i(Vsen) - 1.0)`, `Vsen nset nmid 0`, `Rout nmid vo 0.05`,
+  `Fin vi vss Vsen 1`, `Rq vi vss 1000`. A load of 1 ohm gets 1.1 A from it; a short of 0.1 ohm it does not solve.
 - Vectors: `v(NET)` for any net of the file but the ground net (not for a private node, below), and `i(ID)` of a voltage
   stimulus or of a part bound as device V. On `ac` they are magnitudes; `vp()` / `vr()` / `vi()` and `ip()` / `ir()` / `ii()`
   give phase in degrees, real and imaginary part. No expressions and no differences (`v(A)-v(B)` is refused).
@@ -311,7 +318,8 @@ An expectation: `id`, `analysis_id`, `vector`, `reduce`, `nominal`, and `tol_abs
 - Verify what the device must do, not only the nominal case ("Think about the device first" in SKILL.md): another
   stimulus or analysis for each core expectation of the device, whether or not the user spelled it out (several keys
   at once, an empty and a full battery, the coil switching off).
-- Everything runs at nominal values and one temperature: no tolerance corners, no heating.
+- Everything runs at nominal values and one temperature: no tolerance corners, no heating. A track has no resistance in it: one of
+  0.4 mm has about 1.2 mohm per mm, so 0.5 A over 40 mm and back loses about 50 mV. Leave that margin at a limit.
 
 ## The board: where the parts go
 
@@ -320,9 +328,8 @@ and DRC PASS on it, even with a bypass capacitor 60 mm of copper away from its I
 by another one, but an edit the user made in KiCad is: the next `ai-eda run` writes the board again, without a word. So look at
 the board and settle it before the user confirms.
 
-What no check sees (measured, every check PASSed each time). A wider track or another board edge is the user's to draw in
-KiCad: after the last run, with KiCad's own DRC and a new Gerber export behind it, for the zip holds the tool's board. Say so
-with the table.
+What no check sees (measured, every check PASSed each time). The file can neither widen a track nor bring the board's edge to a
+socket's face: that is a change after the last run (below). Tell the user with the table which ones this board needs.
 
 - **Voltage.** Any two nets are 0.25 mm apart (0.2 mm on a board with a pad pitch below 1 mm), whatever the voltage between
   them. Never put mains or anything above 60 V DC or 30 V AC on the board, not at a relay's contact either: tell the user, and
@@ -330,6 +337,10 @@ with the table.
 - **Current.** Every track is 0.4 mm wide (0.25 mm on a board with such a pitch), supply and load tracks too, and the file
   cannot change it: good for about 1.2 A (0.9 A) at 10 degC rise. 3 A takes 1.4 mm, 5 A 2.8 mm (IPC-2221, outer layer, 35 um
   copper). Above it, tell the user which nets to widen.
+- **Heat.** A linear regulator turns (Vin - Vout) x I into heat: 5 V to 3.3 V at 0.5 A is 0.85 W. Multiply by the thermal
+  resistance of its package: the datasheet's, or a typical one, said as an estimate (without copper area or heat sink: SOT-23 200
+  to 300 K/W, SOT-223 about 110, upright TO-220 50 to 65). Those 0.85 W heat a SOT-223 by 94 K, in a room of 40 degC above the
+  usual limit of 125 degC. Choose the package by it, or a switching regulator, and tell the user the watts and the estimate.
 - **Layers.** The tool chooses them: 2, but 4 for some ICs (LMR33610, STM32F4), and up to 12 with blind, buried and micro vias
   while a net stays unrouted. They cost more, and not every maker does such vias: tell the user what the `BOARD` line says. For
   2 layers and no more give `--answer pcb_layers=2` and name `req.pcb_layers` in a part's `serves_requirements` (without
@@ -337,19 +348,27 @@ with the table.
 - **Openings.** Give every connector a reference `J1`, `J2`, ...: the functional placement puts only J and P at a board edge. It
   does not know which way one opens: all 10 screw terminals and USB sockets measured faced into the board. Choose connectors
   that are plugged from above (`Vertical`) unless the user wants others. Of one that opens to the side the pre-check says where
-  to: `PLACEMENT J1 opens to the lower edge, 26.2 mm of board in front of it; board.json has it at an edge, open to the outside`.
-  `board.json`, in the folder of `--pictures DIR`, is a `board` section: the outline and, in `fixed`, the place of every part,
-  each such connector moved to the nearest free place at an edge (on a larger board if there is none). As the last change:
+  to: `PLACEMENT J1 opens to the lower edge, 26.2 mm of board in front of it; the board.json of --pictures DIR has it at an edge`.
+  `board.json` is a `board` section: the outline and, in `fixed`, the place of every part, each such connector moved to the
+  nearest free place at an edge, on a larger board if there is none (the line says its size). As the last change:
   1. Put it into the file as `board` and pre-check again without `pcb.placement_policy=functional`: the tool refuses the two
      together, and the run that confirms goes without it too. The line now says 2.0 mm, at a USB, audio, video, card or coaxial
-     socket 0.1 mm. Only then write `silk_texts`: the connectors have moved. If the parts change later, take `board` out and
-     start again: a part without a line in `fixed` goes wherever there is room.
-  2. Tell the user: this board has no mounting holes (the places of H1 to H4 stay free). And every connector lies wholly on the
-     board, but a plug is thicker than a low socket: before ordering, the board's edge has to move to the socket's face, or to
-     the `PCB Edge` mark of its footprint (many USB and HDMI ones have it, on the layer `Dwgs.User`; about 1 mm).
-  Where the line says `turn it or move it` or `does not show which way it opens`, look at `board_top.png` and change the
-  connector's line in `fixed` yourself: `x_mm`, `y_mm` are the footprint's origin, about which it turns: pin 1 of a header or
-  terminal, the middle of most SMD connectors. A part beyond the outline is named (`lie outside`).
+     socket 0.1 mm (more where its pads or its printing are at the front). `silk_texts` come last, those the file had before too
+     (`board.json` has none): the connectors have moved. If the parts change later, take `board` out and start again: a part
+     without a line in `fixed` goes wherever there is room.
+  2. Tell the user: this board has no mounting holes (the places of H1 to H4 stay free; a hole as a part of the file is refused or
+     FAILs DRC, measured). And every connector lies wholly on the board, but a plug is thicker than a low socket: before ordering,
+     the board's edge has to move in to the socket's `PCB Edge` mark (the line says how far) or, without one, to its face; where
+     other parts stand in that strip, a notch at the socket does it.
+  Where the line says `does not show which way it opens`, look at `board_top.png` and change the connector's line in `fixed`
+  yourself: `x_mm`, `y_mm` are the footprint's origin (pin 1 of a header or terminal, the middle of most SMD connectors), about
+  which `rotation_deg` turns it counter-clockwise in that picture. A part beyond the outline is named (`lie outside`).
+
+A change after the last run (the board's edge, a wider track) is made on a copy of the project folder, for the next `ai-eda run`
+would undo it. The user makes it in KiCad, or you do when they want it: the edge is the rectangle on `Edge.Cuts` in the
+`.kicad_pcb`. Then `kicad-cli pcb drc --severity-all --schematic-parity`, `kicad-cli pcb export gerbers` with the layers of the
+folder `gerber/`, `kicad-cli pcb export drill`. Give these files as an edit that ai-eda has not judged, and say that they are the
+ones to order: the zip holds the board before it.
 
 For a board with an IC, or a transistor that switches a coil:
 
@@ -383,11 +402,12 @@ And for every board:
 1. The `WIRING` lines against the datasheet and the circuit you mean: anode, collector, supply and output pins, the + and
    - inputs of op-amps and comparators, the + of a polarised capacitor on the higher DC voltage.
 2. Each nominal and tolerance follows from the requirement, not from the simulated number.
-3. Each core expectation of the device has an expectation of its own.
+3. Each core expectation of the device has an expectation of its own, and a wrong part would fail it: an LED's voltage stays in a
+   window of 0.2 V with a resistor 20 times too large (measured), the current through it does not.
 4. Every typed requirement is served by the parts that really decide it.
 5. Every generic model is named as one, in the file and to the user, with what it cannot show.
-6. No dangerous voltage on the board; the user knows which tracks carry more than they are good for, and what the board does not
-   have: a fuse, a protection against a reversed supply or a shorted output.
+6. No dangerous voltage on the board; the user knows which tracks carry more than they are good for, how hot a regulator gets, and
+   what the board does not have: a fuse, a protection against a reversed supply or a shorted output.
 
 ## What you do not change
 
