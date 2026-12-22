@@ -10,6 +10,7 @@ hash_file_set is compiled and run, so ir/project.py must parse on the running Py
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import unittest
@@ -25,6 +26,14 @@ SRC = Path(os.environ["AI_EDA_ENGINEER_SRC"]).resolve() if os.environ.get("AI_ED
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def script(path: Path):
+    """One of the skill's own scripts as a module."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def docs_text() -> str:
@@ -275,24 +284,67 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
                 with self.subTest(cls):
                     self.assertEqual(sorted(set(item) - fields(cls)), [])
 
+    def test_what_the_skill_says_of_the_board_is_the_tools(self) -> None:
+        """Clearance, track width, layers and edges: no check of the tool looks at them, so the texts are all the user hears of it."""
+        maze, functional, layers = (read(SRC / "ai_eda" / p) for p in ("tools/routing/maze.py", "tools/placement/functional.py", "design/package_layers.py"))
+
+        def number(pattern: str, text: str) -> str:
+            found = re.search(pattern, text, re.M)
+            self.assertIsNotNone(found, pattern)
+            return f"{float(found.group(1)):g}"
+
+        fine = maze.split("FINE_RULES: dict", 1)[1].split("}", 1)[0]
+        pitch = number(r"^FINE_PITCH_MM = ([\d.]+)", maze)
+        width, gap, edge = (number(rf"^    {name}: float = ([\d.]+)", maze) for name in ("track_width_mm", "clearance_mm", "edge_clearance_mm"))
+        fine_width, fine_gap = (number(rf'"{name}": ([\d.]+)', fine) for name in ("track_width_mm", "clearance_mm"))
+        guide = " ".join(read(SKILL / "references" / "design-file.md").split())
+        self.assertIn(f"Any two nets are {gap} mm apart ({fine_gap} mm on a board with a pad pitch below {pitch} mm)", guide)
+        precheck = script(PRECHECK)
+        self.assertIn(f"Every track is {width} mm wide ({fine_width} mm on a board with such a pitch), supply and load tracks too, and the file cannot change it: "
+                      f"good for about {precheck.carries(float(width)):.1f} A ({precheck.carries(float(fine_width)):.1f} A) at 10 degC rise. 3 A takes 1.4 mm, 5 A 2.8 mm", guide)
+        report = read(SRC / "ai_eda" / "report" / "stages.py")
+        k, exponent, area, rise, copper = (float(number(rf"^{name} = ([\d.]+)", report)) for name in ("IPC2221_K_OUTER", "IPC2221_DT_EXP", "IPC2221_AREA_EXP", "IPC2221_DELTA_T_C", "COPPER_THICKNESS_UM"))
+        for mm, ampere in ((0.25, 0.8), (0.4, 1.2), (1.4, 3), (2.8, 5)):
+            self.assertAlmostEqual(precheck.carries(mm), k * rise ** exponent * (mm / 0.0254 * copper / 1000 / 0.0254) ** area, places=6)
+            self.assertTrue(ampere <= precheck.carries(mm) < 1.1 * ampere, mm)
+        for page, words in (("SKILL.md", f"every net gets {gap} mm of space and tracks good for about 1.2 A."), ("references/design-file.md", f"it keeps {edge} mm, DRC asks 0.5 mm")):
+            self.assertIn(words, " ".join(read(SKILL / page).split()))
+        self.assertIn('r.startswith(("J", "P"))', functional)
+        self.assertIn("HOLE_MIN_AREA_MM2 = 400\n", functional)
+        for part in ("LMR33610", "STM32F4"):
+            self.assertRegex(layers, rf'start=4, floor=4,[^@]*?prefixes=\("{part}",\)')
+            self.assertIn(part, guide)
+        self.assertIn("LAYER_ESCALATION: tuple[int, ...] = (2, 4, 6, 8, 10, 12)", read(SRC / "ai_eda" / "design" / "stackup.py"))
+        self.assertIn("CORE_MIN_PADS = 32\n", read(SRC / "ai_eda" / "tools" / "placement" / "core_ring.py"))
+        self.assertIn("quote/backtick characters are forbidden", read(SRC / "ai_eda" / "tools" / "spice" / "ngspice_shared.py"))
+
     def test_multi_unit_symbols_are_still_refused(self) -> None:
         phrase = "multi-unit symbols are not supported yet"
         self.assertIn(phrase, read(SRC / "ai_eda" / "compilers" / "pins.py"))
         self.assertIn(phrase, read(SKILL / "references" / "design-file.md"))
 
+    def test_what_deliver_py_says_of_the_stages_and_the_simulation_is_in_the_records(self) -> None:
+        stages = re.findall(r'^    [A-Z_]+ = "([a-z_]+)"', read(SRC / "ai_eda" / "workflow" / "stages.py").split("class Stage(", 1)[1].split("\n\n\n", 1)[0], re.M)
+        self.assertEqual({key[2:] for key in script(DELIVER).TEXT["ko"] if key.startswith("w_")}, set(stages))  # a sentence for every stage, and for no other
+        for path, wanted in {
+            "tools/spice/stage.py": ['"corners": "not simulated",', '"temperature_c": NGSPICE_DEFAULT_TEMP_C if ', '"conditions": conditions,', '"model_cards": report["model_cards"],', '"excluded": report["excluded"],'],
+            "compilers/spice.py": ['"of": ', '"note": '],
+            "design/design_file.py": ['f"{self.note}; model card {sha256} " + (f"from {source}" if source else MODEL_CARD_NO_SOURCE)'],
+            "tools/placement/functional.py": ['exclude_reason="mechanical mounting hole"'],
+        }.items():
+            for text in wanted:
+                self.assertIn(text, read(SRC / "ai_eda" / path), path)
+
     def test_deliver_py_hashes_a_file_set_as_the_tool_does(self) -> None:
         import ast
         import hashlib
-        import importlib.util
         import tempfile
         source = read(SRC / "ai_eda" / "ir" / "project.py")
         node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "hash_file_set")
         node.returns, node.args.args[0].annotation = None, None
         scope = {"hashlib": hashlib, "Path": Path}
         exec(compile(ast.Module(body=[node], type_ignores=[]), "project.py", "exec"), scope)
-        spec = importlib.util.spec_from_file_location("deliver", DELIVER)
-        deliver = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(deliver)
+        deliver = script(DELIVER)
         self.assertEqual(set(deliver.CHECKED_KINDS) - set(re.findall(r'^    [A-Z_]+ = "([a-z_]+)"', source[source.index("class ArtifactKind("):].split("\n\n\n", 1)[0], re.M)), set())
         with tempfile.TemporaryDirectory() as tmp:
             paths = [Path(tmp) / name for name in ("b.gbr", "a.drl", "보드.gbr")]
@@ -325,9 +377,12 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         self.assertGreater(len(imports), 5)
         for node in imports:
             self.assertEqual({a.name for a in node.names} - bound(node.module), set(), node.module)
-        used = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "STAGES")
+        constant = {n.targets[0].id: ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("STAGES", "FIRST", "CANNOT")}
         stages = re.findall(r'^    ([A-Z_]+) = "', read(SRC / "ai_eda" / "workflow" / "stages.py").split("class Stage(", 1)[1].split("\n\n\n", 1)[0], re.M)
-        self.assertEqual([s for s in stages if s in used], list(used))  # the tool's names, in the tool's order
+        for used in (constant["STAGES"], constant["FIRST"]):
+            self.assertEqual([s for s in stages if s in used], list(used))  # the tool's names, in the tool's order
+        types = read(SRC / "ai_eda" / "ir" / "components.py").split("class PinElectricalType(StrEnum):", 1)[1].split("\n\n\n", 1)[0]
+        self.assertEqual(set().union(*constant["CANNOT"].values(), {"power_in", "power_out"}) - set(re.findall(r'^    [A-Z_]+ = "([a-z_]+)"', types, re.M)), set())
         agents, base, orchestrator = (read(SRC / "ai_eda" / p) for p in ("agents/base.py", "design/base.py", "workflow/orchestrator.py"))
         for field in ("workdir: Path", "tools: dict[str, Any]", "answers: dict[str, str]", "description: str", "target: str", "operation: str", "payload: Any", "rationale: str"):
             self.assertIn(f"    {field}", agents)
@@ -343,21 +398,36 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
             "design/design_file.py": ["def load_design_file(", "    def for_board(self, pcb: PCBDesign | None) -> DesignFilePlan:", '    sha256: str = ""'],
             "ir/project.py": ["    def load(cls, path: str | Path) -> "],
             "ir/pcb.py": ["    def placement(self, ref: str) -> Placement | None:", "    outline: BoardOutline | None = None", "    silkscreen: list[SilkText] = ", "    kind: SilkKind = ",
-                          "    component_ref: str | None = None", '    USER = "user"', "    width_mm: float", "    height_mm: float"],
-            "ir/simulation.py": ["    params: dict[str, Traced] = ", "    elements: list[SimElement] = ", "    reference_net: str", "    pin_order: list[str]", "    model_name: str | None", "    model_card: ", "    exclude: bool", "    value: "],
-            "tools/kicad/library.py": ["    def load_footprint(self, ref: LibraryRef) -> FootprintDef:", "    def pad(self, number: str) -> Pad | None:"],
-            "tools/kicad/geometry.py": ["def pad_copper_center(placement: Placement, pad: Pad) -> tuple[float, float]:"],
+                          "    component_ref: str | None = None", '    USER = "user"', "    width_mm: float", "    height_mm: float", "    origin_x_mm: float = 0.0", "    origin_y_mm: float = 0.0",
+                          "    x_mm: float", "    y_mm: float", "    rotation_deg: float = 0.0", "    side: BoardSide = ", '    TOP = "top"', "    layers: list[Layer] = ", "    placements: list[Placement] = ",
+                          "    tracks: list[Track] = ", "    vias: list[Via] = ", '    kind: Literal["blind", "buried", "micro"] | None = '],
+            "ir/components.py": ["    electrical_type: PinElectricalType = ", "    footprint: LibraryRef | None = None", "    library: str", "    name: str"],
+            "ir/nets.py": ['    GROUND = "ground"', '    POWER = "power"'],
+            "ir/simulation.py": ["    params: dict[str, Traced] = ", "    elements: list[SimElement] = ", "    reference_net: str", "    pin_order: list[str]", "    model_name: str | None", "    model_card: ", "    exclude: bool", "    value: ",
+                                 "    ignored_pins: dict[str, str] = ", "    device: SpiceDevice", '    source: Literal["voltage", "current"]', '    DC = "dc"', '    S = "S"'],
+            "tools/kicad/library.py": ["    def load_footprint(self, ref: LibraryRef) -> FootprintDef:", "    def pad(self, number: str) -> Pad | None:", "    lib_id: str", "    node: list\n", "    pads: list[Pad]",
+                                       "    courtyard: BBox | None", "    number: str", "    pad_type: str", "    x: float", "    y: float", "    x1: float", "    y1: float", "    x2: float", "    y2: float"],
+            "tools/kicad/geometry.py": ["def pad_copper_center(placement: Placement, pad: Pad) -> tuple[float, float]:", "def footprint_bbox(placement: Placement, fp: FootprintDef) -> BBox | None:",
+                                        "def to_board(placement: Placement, px: float, py: float) -> tuple[float, float]:"],
+            # the distances board.json keeps, and the rule by which the board is refused for a part's pins and pads
+            "tools/placement/grid.py": ["SPACING_MM = 1.0\n", "MARGIN_MM = 2.0\n"],
+            "compilers/pcb.py": ['electrical = {p.number for p in fp.pads if p.number and p.pad_type != "np_thru_hole"}', "without_pad = sorted(ir_pins - pad_numbers)", "extra = sorted(electrical - ir_pins)"],
         }.items():
             for text in wanted:
                 self.assertIn(text, read(SRC / "ai_eda" / path), path)
+        written = read(SRC / "ai_eda" / "design" / "design_file.py")
+        for section, fields in (("DesignOutline", ("width_mm", "height_mm", "origin_x_mm", "origin_y_mm")), ("DesignFixed", ("ref", "x_mm", "y_mm", "rotation_deg", "side")), ("DesignBoard", ("outline", "fixed"))):
+            body = written.split(f"class {section}(_Strict):", 1)[1].split("\n\n\n", 1)[0]
+            for field in fields:  # what board.json holds is a `board` section
+                self.assertRegex(body, rf"(?m)^    {field}: ", section)
         self.assertRegex(read(SRC / "ai_eda" / "tools" / "kicad" / "cli.py"), r"def render\(\s*self,\s*pcb: Path,\s*out_png: Path,\s*side: ")
 
     def test_the_messages_precheck_py_reads_are_the_tools(self) -> None:
         """What it picks out of a stage's line, spelled as the source spells it: a changed wording would make it silent, not fail."""
         for path, wanted in {
-            "agents/pcb.py": ['"unrouted: DRC will report', 'f"not placed: ', 'f"not routed: '],
+            "agents/pcb.py": ['"unrouted: DRC will report', 'f"not placed: ', 'f"not routed: ', "={answer!r} not understood (the only answer"],
             "tools/functional_intent.py": [": unassociated"],
-            "tools/placement/functional.py": ['f"constraint not met: '],
+            "tools/placement/functional.py": ['f"constraint not met: ', 'f"UNVERIFIED: {ref} mating direction requires mechanical intent; '],
             "tools/silkscreen/place.py": ['"silkscreen title not placed: ', '"silkscreen: pin label(s) skipped (never overlapped): " + "; ".join(f"{label}: {why}"', 'label = f"{comp.ref}.{number} {net}"'],
             "tools/spice/stage.py": ['CHECK_ID = "spice"', 'f"{CHECK_ID}.{'],
             "tools/kicad/cli.py": ['"errors": errors,', '"warnings": ', '"other_severity": ', '"kicad.erc"', '"kicad.drc"'],

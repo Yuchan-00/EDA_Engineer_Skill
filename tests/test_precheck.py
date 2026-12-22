@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -33,11 +34,11 @@ SPEC.loader.exec_module(precheck)
 
 
 def part(ref: str, value: str, device: str = "", *, number: object = None, unit: str | None = None, pins: tuple = (("1", "~"), ("2", "~")), order: tuple = (), model: str | None = None, card: str = "",
-         exclude: bool = False, serves: tuple = (), symbol: str = "Device:R") -> SimpleNamespace:
-    """A component with the attributes the script reads, named as in ai_eda.ir."""
+         exclude: bool = False, serves: tuple = (), symbol: str = "Device:R", ignored: tuple = ()) -> SimpleNamespace:
+    """A component with the attributes the script reads, named as in ai_eda.ir; a pin is its number, its name and its type (passive)."""
     spice = SimpleNamespace(exclude=exclude, device=SimpleNamespace(value=device) if device else None, value=None if number is None else SimpleNamespace(value=number, unit=unit),
-                            pin_order=list(order), model_name=model, model_card=SimpleNamespace(value=card) if card else None)
-    return SimpleNamespace(ref=ref, value=value, spice=spice, pins=[SimpleNamespace(number=n, name=name) for n, name in pins], serves_requirements=list(serves),
+                            pin_order=list(order), model_name=model, model_card=SimpleNamespace(value=card) if card else None, ignored_pins=dict.fromkeys(ignored, "why"))
+    return SimpleNamespace(ref=ref, value=value, spice=spice, pins=[SimpleNamespace(number=n, name=name, electrical_type=(*kind, "passive")[0]) for n, name, *kind in pins], serves_requirements=list(serves),
                            symbol=SimpleNamespace(**dict(zip(("library", "name"), symbol.split(":")))))
 
 
@@ -45,9 +46,9 @@ def source(name: str, net: str, reference: str, value: object, *, kind: str = "d
     return SimpleNamespace(id=name, source=what, net=net, reference_net=reference, kind=SimpleNamespace(value=kind), value=None if value is None else SimpleNamespace(value=value), params=dict.fromkeys(params))
 
 
-def element(name: str, net: str, reference: str) -> SimpleNamespace:
+def element(name: str, net: str, reference: str, device: str = "R", value: float | None = 100.0) -> SimpleNamespace:
     """A part of the simulation only: a load, a button's switch."""
-    return SimpleNamespace(id=name, net=net, reference_net=reference)
+    return SimpleNamespace(id=name, net=net, reference_net=reference, device=SimpleNamespace(value=device), value=None if value is None else SimpleNamespace(value=value))
 
 
 def place(ref: str, number: str) -> tuple:
@@ -55,13 +56,54 @@ def place(ref: str, number: str) -> tuple:
     return 17.21, 19.5 + int(number)
 
 
+def board(**items: list) -> SimpleNamespace:
+    """The layout, with the lists that are given."""
+    pcb = SimpleNamespace(outline=SimpleNamespace(width_mm=43.87, height_mm=26.6200001, origin_x_mm=0.0, origin_y_mm=0.0), layers=["F.Cu", "B.Cu"],
+                          **{key: items.get(key, []) for key in ("placements", "tracks", "vias", "silkscreen")})
+    pcb.placement = lambda ref: next((p for p in pcb.placements if p.component_ref == ref), None)
+    return pcb
+
+
+def placed(ref: str, x: float, y: float, rotation: float = 0.0, side: str = "top") -> SimpleNamespace:
+    return SimpleNamespace(component_ref=ref, x_mm=x, y_mm=y, rotation_deg=rotation, side=SimpleNamespace(value=side))
+
+
+def footprint(name: str, contacts: tuple, body: tuple | None, *extra: tuple, node: tuple = ()) -> SimpleNamespace:
+    """A library footprint: the places of its contacts, its courtyard (left, upper, right, lower), further pads (number, x, y), its drawing."""
+    pads = [(str(number), *at) for number, at in enumerate(contacts, 1)] + list(extra)
+    return SimpleNamespace(lib_id=name, node=["footprint", name.partition(":")[2], *node], pads=[SimpleNamespace(number=n, x=x, y=y, pad_type="np_thru_hole" if n == "NP" else "smd") for n, x, y in pads],
+                           courtyard=None if body is None else SimpleNamespace(**dict(zip(("x1", "y1", "x2", "y2"), body))))
+
+
+def polygon(*points: tuple, layer: str = "F.SilkS", kind: str = "fp_poly") -> list:
+    return [kind, ["pts", *(["xy", str(x), str(y)] for x, y in points)], ["layer", layer]]
+
+
+#: a screw terminal, wired at the side of the triangle; its body lies more to the other side. A socket with its shield's pads in front. A pin header.
+TERMINAL = footprint("TerminalBlock_X:T_1x02_Horizontal", ((0, 0), (5, 0)), (-3, -6, 8, 5), node=(polygon((0, 5.1), (0.4, 5.7), (-0.4, 5.7)),))
+SOCKET = footprint("Connector_USB:USB_C", ((-1, -3), (1, -3)), (-5, -4, 5, 4), ("SH", -4, 3.5), ("SH", 4, 3.5), ("MP", 0, 3), ("", 0, 3.5))
+HEADER = footprint("Connector_X:H_1x02_Horizontal", ((0, 0), (0, 2.5)), (-2, -2, 11, 4.5))
+
+
+def to_board(at: SimpleNamespace, x: float, y: float) -> tuple:
+    """Where a point of a footprint is on the board, as ai_eda.tools.kicad.geometry has it: a quarter turn takes the right side up."""
+    y, angle = -y if at.side.value == "bottom" else y, math.radians(at.rotation_deg)
+    return at.x_mm + x * math.cos(angle) + y * math.sin(angle), at.y_mm - x * math.sin(angle) + y * math.cos(angle)
+
+
+def box_of(at: SimpleNamespace, shape: SimpleNamespace) -> SimpleNamespace:
+    corners = [to_board(at, x, y) for x in (shape.courtyard.x1, shape.courtyard.x2) for y in (shape.courtyard.y1, shape.courtyard.y2)]
+    xs, ys = zip(*corners)
+    return SimpleNamespace(x1=min(xs), y1=min(ys), x2=max(xs), y2=max(ys))
+
+
 def design(components: list, nets: dict, expectations: tuple = (), requirements: tuple = (), stimuli: tuple = (), results: tuple = (), texts: tuple = (), swept: str = "",
            elements: tuple = ()) -> SimpleNamespace:
     return SimpleNamespace(
-        pcb=SimpleNamespace(outline=SimpleNamespace(width_mm=43.87, height_mm=26.6200001), silkscreen=[SimpleNamespace(kind=kind, component_ref=ref) for kind, ref in texts]),
+        pcb=board(silkscreen=[SimpleNamespace(kind=kind, component_ref=ref) for kind, ref in texts]),
         validation=SimpleNamespace(latest_by_check=lambda: {r.check_id: r for r in results}),
         components=components,
-        nets=[SimpleNamespace(name=n, kind=SimpleNamespace(value="ground" if n == "GND" else "signal"), serves_requirements=[],
+        nets=[SimpleNamespace(name=n, kind=SimpleNamespace(value="ground" if n.endswith("GND") else "power" if n[0] in "+V" else "signal"), serves_requirements=[],
                               pins=[SimpleNamespace(component_ref=p.split(".")[0], pin_number=p.split(".")[1]) for p in pins]) for n, pins in nets.items()],
         simulation=SimpleNamespace(expectations=[SimpleNamespace(requirement_id=r) for r in expectations], stimuli=list(stimuli), elements=list(elements),
                                    analyses=[SimpleNamespace(params={}), SimpleNamespace(params={"source": SimpleNamespace(value=swept), "start": SimpleNamespace(value=0.0)})]),
@@ -100,6 +142,13 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(precheck.value_texts(ir), (
             ["R1: value '10k' is 10000, but 1000 is simulated", "C2: value '1u' is 1e-06, but 1e-07 F is simulated"],
             ["L1: value '600R@100MHz' is not read as a number; 1e-06 is simulated, compare the two yourself", "R6: value '1Meg' is not read as a number; 1600 ohm is simulated, compare the two yourself"]))
+        near = [part("R1", "4.7k", "R", number=5100), part("R2", "0R", "R", number=1), part("R3", "0R", "R", number=1.1), part("R4", "10k", "R", number=10010.1), part("R5", "10k", "R", number=9990.1)]
+        self.assertEqual([line.partition(":")[0] for line in precheck.value_texts(design(near, {}))[0]], ["R1", "R3", "R4"])  # a 0 ohm link may stand for up to 1 ohm
+        for symbol, counts in (("Device:R_Potentiometer_Trim", False), ("Device:Thermistor_NTC", False), ("Device:FerriteBead_Small", False), ("Sensor_Optical:LDR03", False), ("Device:R_Small", True), ("Device:Resonator", True)):
+            with self.subTest(symbol):  # the printed value is that of one position, temperature or frequency
+                said = "RV1: value '10k' is 10000, but 5000 is simulated"
+                found = precheck.value_texts(design([part("RV1", "10k", "R", number=5000, symbol=symbol)], {}))
+                self.assertEqual(found, ([said], []) if counts else ([], [f"{said}; right for a position, a temperature or a DC resistance"]))
 
     def test_the_wiring_names_the_pin_its_net_and_what_the_model_takes_it_for(self) -> None:
         card = "* open collector\n.subckt CMP inp inn\n+ vcc vee out params: gain=1k\nR1 inp inn 1\n.ends"
@@ -109,14 +158,16 @@ class ReadingTest(unittest.TestCase):
             part("R1", "10k", "R", number=1e4), part("J1", "IN", pins=(("1", "Pin_1"), ("2", "Pin_2")), exclude=True),
             part("U2", "AP2112K-3.3", pins=(("10", "VOUT"), ("2", "GND")), exclude=True),
             part("C1", "100u 16V", "C", number=1e-4, pins=(("1", ""), ("2", "")), symbol="Device:C_Polarized_Small"), part("C2", "100n", "C", number=1e-7, pins=(("1", ""), ("2", "")), symbol="Device:C"),
+            part("RV1", "10k", "R", number=5e3, pins=(("1", "1"), ("2", "2"), ("3", "3")), symbol="Device:R_Potentiometer", order=("1", "2"), ignored=("3",)),
             part("H1", "MountingHole", exclude=True, pins=()), part("C3", "2x 100u", exclude=True, pins=(("1", ""), ("2", ""), ("3", "")), symbol="Device:C_Polarized_Series_2C"),
-        ], {"REF": ["U1.3", "R1.1", "J1.1"], "SENSE": ["U1.1"], "GND": ["U1.2", "D1.1", "U2.2", "C1.1", "J1.2"], "OUT": ["U1.4", "D1.2"], "VCC": ["U1.5", "C1.2", "C3.1"]})
+        ], {"REF": ["U1.3", "R1.1", "J1.1"], "SENSE": ["U1.1"], "GND": ["U1.2", "D1.1", "U2.2", "C1.1", "J1.2"], "OUT": ["U1.4", "D1.2", "RV1.1", "RV1.2"], "VCC": ["U1.5", "C1.2", "C3.1", "RV1.3"]})
         self.assertEqual(precheck.wiring(ir), [
             "U1 TL331: 1 (-) on SENSE as inn, 2 (V-) on GND as vee, 3 (+) on REF as inp, 4 on OUT as out, 5 (V+) on VCC as vcc",
             "D1 1N4148W: 1 (K) on GND as anode, 2 (A) on OUT as cathode",
             "J1 IN: 1 on REF, 2 on GND",  # left out of the simulation: nothing else shows how it is wired
             "U2 AP2112K-3.3: 2 (GND) on GND, 10 (VOUT) on NO NET",
             "C1 100u 16V: 1 (+) on GND, 2 (-) on VCC",  # KiCad's symbol names no pin of it: a reversed one passes every check
+            "RV1 10k: 1 on OUT, 2 on OUT, 3 on VCC not simulated",
             "C3 2x 100u: 1 (+) on VCC, 2 on NO NET, 3 (-) on NO NET",
         ])
 
@@ -147,53 +198,137 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(precheck.requirements_not_given(ir), ["req.gain", "req.level"])
 
     def test_nets_that_only_the_simulation_joins(self) -> None:
-        parts = [part(ref, "", exclude=ref != "R1", symbol="Connector_Generic:Conn_01x03" if ref[0] == "J" else "Device:R") for ref in ("J1", "J2", "J3", "F1", "SW1", "U1", "R1")]
-        nets = {"VIN": ["J1.1", "F1.1", "J3.1"], "VLED": ["R1.1"], "GND": ["J1.2", "U1.1", "J2.3"], "FUSED": ["F1.2", "U1.2"], "AVCC": ["U1.3"], "VCC": ["U1.4", "J1.3"], "RET": ["R1.2"],
-                "A": ["J2.1"], "B": ["J2.2", "J3.2"], "COM": ["SW1.1"], "ON": ["SW1.2"], "OFF": ["SW1.3"]}
-        said = "the 0 V stimulus AM joins the nets {} and {} in the simulation"
-        for stimulus, words in (
-            (source("AM", "VIN", "VLED", 0), " only; no copper joins them"), (source("AM", "VLED", "VIN", 0.0), " only; no copper joins them"),  # an ammeter between two halves of a net: the board stays open
-            (source("AM", "RET", "GND", 0), " only; no copper joins them"), (source("AM", "GND", "RET", 0), " only; no copper joins them"),  # and in the way back to the ground
-            (source("AM", "VCC", "AVCC", 0), " only; no copper joins them"), (source("AM", "A", "B", 0), " only; no copper joins them"),  # a part of many pins left out joins nothing, nor does a connector
-            (source("AM", "VIN", "GND", 0), "; on the board only F1 or J1 or J3 can"), (source("AM", "GND", "AVCC", 0), "; on the board only U1 can"),  # an input held at 0 V, at a connector and by the MCU: right, or a way back that is open
-            (source("AM", "VIN", "FUSED", 0), None), (source("AM", "COM", "ON", 0), None), (source("AM", "VIN", "B", 0), None),  # stands for the part between the two: a fuse, a closed switch, a jumper on a 2-pin header
-            (source("AM", "VIN", "NA", 0), None),  # to a node of the simulation alone
-            (source("AM", "A", "B", 5), None), (source("AM", "A", "B", 0, params=("ac",)), None), (source("AM", "A", "B", 0, what="current"), None), (source("AM", "A", "B", None, kind="pulse"), None),
+        parts = [part(ref, "", exclude=ref != "R1", symbol="Connector_Generic:Conn_01x03" if ref[0] == "J" else "Switch:SW_SPDT" if ref[0] == "S" else "Device:Fuse") for ref in ("J1", "J2", "J3", "F1", "SW1", "R1")]
+        parts += [part("C1", "100n", exclude=True, symbol="Device:C"),
+                  part("U1", "", exclude=True, symbol="MCU:M", pins=(("1", "GND", "power_in"), ("2", "PB1", "bidirectional"), ("3", "VCC", "power_in"), ("4", "AVCC", "power_in"), ("5", "PB2", "tri_state")))]
+        nets = {"IN": ["J1.1", "F1.1", "J3.1", "C1.1"], "LED": ["R1.1"], "GND": ["J1.2", "U1.1", "J2.3", "C1.2"], "PB1": ["U1.2"], "PB2": ["U1.5"], "FUSED": ["F1.2", "U1.9"], "VCC": ["U1.3", "J1.3"], "AVCC": ["U1.4"],
+                "RET": ["R1.2"], "A": ["J2.1"], "B": ["J2.2", "J3.2"], "COM": ["SW1.1"], "ON": ["SW1.2"], "OFF": ["SW1.3"]}
+        open_, only = " only; no copper joins them", "; on the board only {} can"
+        for net, reference, words in (
+            ("IN", "LED", open_), ("LED", "IN", open_), ("RET", "GND", open_), ("GND", "RET", open_),  # an ammeter between two halves of a net, and in the way back to the ground: the board stays open
+            ("VCC", "AVCC", open_), ("PB1", "PB2", open_), ("GND", "PB2", open_ and only.format("U1")), ("GND", "AVCC", open_),  # an IC joins none of its pins but, as an output, to its ground; no supply pin does
+            ("A", "B", only.format("J2")), ("IN", "GND", only.format("J1 or J3")),  # contacts of one connector among others, an input held at 0 V from outside: right, or a way back that is open
+            ("IN", "FUSED", None), ("COM", "ON", None), ("IN", "B", None),  # stands for the part between the two: a fuse, a closed switch, a jumper on a 2-pin header
+            ("IN", "NA", None),  # to a node of the simulation alone
         ):
-            with self.subTest(stimulus):
-                apart, held = precheck.joined_in_simulation_only(design(parts, nets, stimuli=(stimulus,)))
-                self.assertEqual(apart + held, [said.format(stimulus.net, stimulus.reference_net) + words] if words else [])
-                self.assertEqual(bool(apart), bool(words) and "only; " in words)
-        self.assertEqual(precheck.joined_in_simulation_only(design(parts, nets, stimuli=(source("VB", "A", "B", 0),), swept="VB")), ([], []))  # its 0 V is only the sweep's start
+            for item, name in ((source("AM", net, reference, 0), "0 V stimulus AM"), (element("RT", net, reference, value=0.01), "element RT of 0.01 ohm"), (element("RT", net, reference, value=1), "element RT of 1 ohm")):
+                with self.subTest(f"{name} between {net} and {reference}"):
+                    ir = design(parts, nets, stimuli=(item,)) if item.id == "AM" else design(parts, nets, elements=(item,))
+                    said = [f"the {name} joins the nets {net} and {reference} in the simulation{words}"] if words else []
+                    self.assertEqual(precheck.joined_in_simulation_only(ir), (said, []) if words == open_ else ([], said))
+        for stimulus in (source("AM", "A", "LED", 5), source("AM", "A", "LED", 0, params=("ac",)), source("AM", "A", "LED", 0, what="current"), source("AM", "A", "LED", None, kind="pulse"), source("VB", "A", "LED", 0)):
+            with self.subTest(stimulus):  # no wire: it is judged as what it stands for
+                self.assertNotIn(" joins the nets ", str(precheck.joined_in_simulation_only(design(parts, nets, stimuli=(stimulus,), swept="VB"))))
+        self.assertNotIn(" joins the nets ", str(precheck.joined_in_simulation_only(design(parts, nets, elements=(element("RT", "A", "LED", value=1.1), element("CT", "A", "LED", "C", 1e-9))))))
         self.assertEqual(precheck.joined_in_simulation_only(SimpleNamespace(components=[], nets=[], simulation=None)), ([], []))
 
-    def test_what_the_simulation_adds_stands_for_a_part_with_pins_there(self) -> None:
-        """A button, a load, a supply: SPICE, ERC and DRC PASS as well when the part is wired elsewhere, or is not on the board at all."""
-        parts = [part(ref, "", exclude=ref[0] != "R") for ref in ("J1", "J2", "J3", "J4", "SW1", "R1", "R2")]
-        nets = {"V12": ["J1.1", "J2.1", "SW1.1"], "SW": ["SW1.2", "R1.1"], "GND": ["J1.2", "J2.3", "J4.2", "R2.2"], "COIL": ["J2.2"], "OUT": ["J3.1", "R1.2", "R2.1"], "GATE": ["R1.3"], "MID": ["R2.3"],
-                "MIC": ["J4.1"]}
-        press = source("PRESS", "NP", "GND", None, kind="pwl")
-        chain = (source("AM", "V12", "NA", 0), press), (element("RCOIL", "NA", "NB"), element("LCOIL", "NB", "COIL"))
-        only = "{} is in the simulation only: {}"
-        for stimuli, elements, apart, look in (
-            ((source("VSUP", "V12", "GND", 12), press), (element("SBTN", "V12", "SW"), element("RLOAD", "COIL", "GND")), [], []),  # a supply and a load at a connector, a button
-            (*chain, [], []),  # through private nodes, in any order
-            (chain[0][::-1], chain[1][::-1], [], []),
-            ((source("VP", "N1", "GND", 5),), (element("RP1", "N1", "COIL"), element("RP2", "N1", "MIC")), [], []),  # each against the ground at its own connector
-            ((source("VP", "N1", "GND", 5),), (element("RP1", "N1", "COIL"), element("RP2", "N1", "OUT")),
-             [], [only.format("VP + RP1 + RP2 between COIL and GND and OUT", "no single part left out of it has pins on all of them (COIL: J2; GND: J1, J2, J4; OUT: J3)")]),
-            ((source("VX", "NX", "GATE", 5),), (element("RN", "NY", "NZ"),), [], []),  # they join no two nets of the board
-            ((), (element("RA", "NA", "V12"), element("RB", "NA", "GATE"), element("RC", "NA", "GND")),  # said once
-             [only.format("RA + RB + RC between GATE and GND and V12", "no part left out of it (a connector, a button) has a pin on GATE")], []),
-            ((), (element("SBTN", "V12", "GATE"),), [only.format("SBTN between GATE and V12", "no part left out of it (a connector, a button) has a pin on GATE")], []),  # the button is wired to another net
-            ((source("VSUP", "MID", "GND", 5),), (), [], [only.format("VSUP between GND and MID", "right if it belongs to R2, which has pins there; a load or a supply needs a connector")]),
-            ((source("VSUP", "GATE", "GND", 5),), (), [only.format("VSUP between GATE and GND", "no part left out of it (a connector, a button) has a pin on GATE")], []),  # the supply has no connector
-            ((source("AM", "V12", "NA", 0),), (element("RX", "NA", "GATE"),), [only.format("AM + RX between GATE and V12", "no part left out of it (a connector, a button) has a pin on GATE")], []),
-            ((), (element("RX", "OUT", "GND"),), [], [only.format("RX between GND and OUT", "right if it belongs to R2, which has pins there; a load or a supply needs a connector")]),
-            ((), (element("RX", "OUT", "COIL"),), [], [only.format("RX between COIL and OUT", "no single part left out of it has pins on all of them (COIL: J2; OUT: J3)")]),
+    def judged(self, said: str | None, counts: bool, parts: list, nets: dict, *items: SimpleNamespace) -> None:
+        """What is said of ``items`` that are only in the simulation of the ``parts``, and whether it keeps the file from passing."""
+        stimuli, elements = [i for i in items if hasattr(i, "source")], [i for i in items if not hasattr(i, "source")]
+        found = precheck.joined_in_simulation_only(design(parts, nets, stimuli=stimuli, elements=elements))
+        names = " + ".join(i.id for i in items) + " between " + " and ".join(sorted({n for i in items for n in (i.net, i.reference_net)} & set(nets))) + " is in the simulation only: "
+        self.assertEqual(found, ([], []) if said is None else ([names + said], []) if counts else ([], [names + said]))
+
+    def test_a_supply_of_the_simulation_needs_a_source_on_the_board(self) -> None:
+        """SPICE, ERC and DRC PASS as well when nothing on the board gives the 5 V."""
+        two = {"exclude": True}
+        mcu = part("U1", "ATtiny85", **two, symbol="MCU:T", pins=(("1", "PB0", "bidirectional"), ("4", "GND", "power_in"), ("8", "VCC", "power_in")))
+        cap = part("C1", "100n", **two, symbol="Device:C")
+        jack, cell = part("J1", "12V IN", **two, symbol="Connector_Generic:Conn_01x02"), part("BT1", "CR2032", **two, symbol="Device:Battery_Cell", pins=(("1", "+"), ("2", "-")))
+        ldo = part("U2", "L7805", **two, symbol="Regulator_Linear:L7805", pins=(("1", "VI", "power_in"), ("2", "GND", "power_in"), ("3", "VO", "power_out")))
+        adjustable = part("U3", "LM317", **two, symbol="Regulator_Linear:LM317", pins=(("1", "ADJ", "input"), ("2", "VO", "power_out"), ("3", "VI", "power_in")))
+        buck = part("U4", "BUCK", **two, symbol="Regulator_Switching:X", pins=(("1", "VIN", "power_in"), ("2", "GND", "power_in"), ("3", "SW", "input")))
+        coil, simulated_coil = part("L1", "10u", **two, symbol="Device:L"), part("L1", "10u", "L", number=1e-5, symbol="Device:L")
+        diode = part("D1", "SS14", **two, symbol="Device:D_Schottky", pins=(("1", "K"), ("2", "A")))
+        fuse, button = part("F1", "1A", **two, symbol="Device:Fuse"), part("SW1", "RESET", **two, symbol="Switch:SW_Push")
+        relay = part("K1", "G5V", **two, symbol="Relay:G5V-1", pins=(("1", ""), ("2", ""), ("3", "")))
+        base = {"+5V": ["U1.8", "C1.1"], "GND": ["U1.4", "C1.2", "J1.2"], "+12V": ["J1.1"], "PB0": ["U1.1"]}
+        supply = source("V5", "+5V", "GND", 5)
+        none, only = "no source left out of it (a connector, a battery, a regulator) is on {}", "; {} it from there"
+        through = "right if {0} gets its voltage through {1}; a source needs a connector, a battery or a regulator"
+        for title, said, counts, more, pins in (
+            ("an MCU and its capacitor alone", none.format("+5V") + only.format("U1 only takes"), True, [], {}),
+            ("a regulator", None, False, [ldo], {"+12V": ["U2.1"], "GND": ["U2.2"], "+5V": ["U2.3"]}),
+            ("a regulator without a ground pin", None, False, [adjustable], {"+12V": ["U3.3"], "ADJ": ["U3.1"], "+5V": ["U3.2"]}),
+            ("a cell", None, False, [cell], {"+5V": ["BT1.1"], "GND": ["BT1.2"]}),
+            ("a connector with the ground", None, False, [], {"+5V": ["J1.3"]}),
+            ("a plug-in board", None, False, [part("A1", "Nano", **two, symbol="MCU_Module:Nano", pins=(("1", "+5V", "power_in"), ("2", "GND", "power_in")))], {"+5V": ["A1.1"], "GND": ["A1.2"]}),
+            ("a connector without the ground", "no single part left out of it has pins on all of them (+5V: J2, U1; GND: J1, U1)", False, [part("J2", "", **two, symbol="Connector:P")], {"+5V": ["J2.1"]}),
+            ("a fuse behind the jack", through.format("+5V", "F1"), False, [fuse], {"+12V": ["F1.1"], "+5V": ["F1.2"]}),
+            ("a converter's coil", through.format("+5V", "L1"), False, [buck, coil], {"+12V": ["U4.1"], "GND": ["U4.2"], "SW": ["U4.3", "L1.1"], "+5V": ["L1.2"]}),
+            ("the same coil, simulated", through.format("+5V", "L1"), False, [buck, simulated_coil], {"+12V": ["U4.1"], "GND": ["U4.2"], "SW": ["U4.3", "L1.1"], "+5V": ["L1.2"]}),
+            ("a coil from nowhere", none.format("+5V") + only.format("L1 and U1 only take"), True, [coil], {"X": ["L1.1"], "+5V": ["L1.2"]}),
+            ("a diode in its direction", through.format("+5V", "D1"), False, [diode], {"+12V": ["D1.2"], "+5V": ["D1.1"]}),
+            ("a diode against it", none.format("+5V") + only.format("D1 and U1 only take"), True, [diode], {"+12V": ["D1.1"], "+5V": ["D1.2"]}),
+            ("a protection diode to the ground", none.format("+5V") + only.format("D1 and U1 only take"), True, [diode], {"GND": ["D1.2"], "+5V": ["D1.1"]}),
+            ("a motor from it to the ground", none.format("+5V") + only.format("M1 and U1 only take"), True, [part("M1", "", **two, symbol="Motor:Fan")], {"+5V": ["M1.1"], "GND": ["M1.2"]}),
+            ("a button to the MCU's own pin", none.format("+5V") + only.format("SW1 and U1 only take"), True, [button], {"PB0": ["SW1.1"], "+5V": ["SW1.2"]}),
+            ("a relay's contact from the jack", through.format("+5V", "K1"), False, [relay], {"+12V": ["K1.1"], "+5V": ["K1.2"]}),
+            ("a small resistor from the jack", through.format("+5V", "R1"), False, [part("R1", "10", "R", number=10)], {"+12V": ["R1.1"], "+5V": ["R1.2"]}),
+            ("a pull-up from the jack", none.format("+5V") + only.format("U1 only takes"), True, [part("R1", "10k", "R", number=1e4)], {"+12V": ["R1.1"], "+5V": ["R1.2"]}),
+            ("a fuse and a coil in a row", through.format("+5V", "L1"), False, [fuse, coil], {"+12V": ["F1.1"], "X": ["F1.2", "L1.1"], "+5V": ["L1.2"]}),
         ):
-            with self.subTest(stimuli=[s.id for s in stimuli], elements=[e.id for e in elements]):
-                self.assertEqual(precheck.joined_in_simulation_only(design(parts, nets, stimuli=stimuli, elements=elements)), (apart, look))
+            with self.subTest(title):
+                nets = {net: base.get(net, []) + pins.get(net, []) for net in (*base, *(n for n in pins if n not in base))}
+                self.judged(said, counts, [mcu, cap, part("J1", "12V IN", **two, symbol="Connector_Generic:Conn_01x03"), *more], nets, supply)
+        # on a net that is no supply an IC gives the voltage with its output, not with its input; a sensor of the board may stand there simulated
+        chip = part("U5", "REF", **two, symbol="IC:X", pins=(("1", "OUT", "output"), ("2", "GND", "power_in"), ("3", "IN", "input"), ("4", "IO", "bidirectional")))
+        for pin, said in (("1", None), ("4", None), ("3", none.format("SENSE") + only.format("U5 only takes"))):
+            with self.subTest(f"a signal at pin {pin}"):
+                self.judged(said, True, [chip, jack], {"SENSE": [f"U5.{pin}"], "GND": ["U5.2", "J1.2"]}, source("VS", "SENSE", "GND", 1))
+        self.judged(none.format("+5V or GND") + only.format("U1 only takes"), True, [mcu], {"+5V": ["U1.8"], "GND": ["U1.4"]}, supply)  # nor is there anything at the ground
+        self.judged(none.format("OUT"), True, [jack], {"OUT": ["R9.1"], "GND": ["J1.2"]}, source("VS", "OUT", "GND", 1))  # nobody takes it either
+
+    def test_a_button_or_a_load_of_the_simulation_needs_a_part(self) -> None:
+        two = {"exclude": True}
+        io = ("7", "PB1", "bidirectional"), ("4", "GND", "power_in"), ("5", "OUT", "output"), ("6", "OD", "open_collector"), ("8", "VCC", "power_in")
+        mcu, jack = part("U1", "MCU", **two, symbol="MCU:T", pins=io), part("J1", "", **two, symbol="Connector_Generic:Conn_01x02")
+        button, motor = part("SW1", "", **two, symbol="Switch:SW_Push"), part("M1", "", **two, symbol="Motor:Fan")
+        amplifier = part("U2", "LM358", "X", symbol="Amplifier:X", pins=(("1", "OUT", "output"), ("2", "GND", "power_in"), ("3", "V+", "power_in"), ("4", "IN", "input")))
+        resistor, cap, photo = part("R1", "1k", "R", number=1000), part("C1", "1u", **two, symbol="Device:C"), part("R2", "LDR", "R", number=1e4, symbol="Sensor_Optical:LDR03")
+        press, load = (element("SB", "KEY", "GND", "S", None),), element("RL", "OUT", "GND")
+        apart, load_missing = "no button, switch or relay left out of it has pins on all of them ({})", "no load left out of it (a connector, a motor) is on {}"
+        several, inside, there = "no single part left out of it has pins on all of them ({})", "right if it is inside {}; a load needs a connector", "right if {} switches there; a button needs a part of its own"
+        for title, said, counts, parts, nets, items in (
+            ("a button", None, False, [button], {"KEY": ["SW1.1"], "GND": ["SW1.2"]}, press),
+            ("a button wired elsewhere", apart.format("GND: SW1; KEY: none"), True, [button, resistor], {"KEY": ["R1.1"], "GND": ["SW1.2"], "X": ["SW1.1"]}, press),
+            ("a capacitor is no button", apart.format("GND: none; KEY: none"), True, [cap], {"KEY": ["C1.1"], "GND": ["C1.2"]}, press),
+            ("an open collector output", None, False, [mcu], {"KEY": ["U1.6"], "GND": ["U1.4"]}, press),
+            ("a pin that may switch or only read", there.format("U1"), False, [mcu], {"KEY": ["U1.7"], "GND": ["U1.4"]}, press),
+            ("such a pin with a ground of its own", there.format("U1"), False, [mcu, jack], {"KEY": ["U1.7"], "AGND": ["U1.4", "J1.2"], "GND": ["J1.1"]}, press),
+            ("that pin to the supply", there.format("U1"), False, [mcu], {"KEY": ["U1.7"], "VCC": ["U1.8"]}, (element("SB", "KEY", "VCC", "S", None),)),
+            ("a button outside, at two connectors", several.format("KEY: J1; VCC: J2"), False, [jack, part("J2", "", **two, symbol="Connector:P")], {"KEY": ["J1.1"], "VCC": ["J2.1"]}, (element("SB", "KEY", "VCC", "S", None),)),
+            ("a photoresistor", there.format("R2"), False, [photo], {"KEY": ["R2.1"], "GND": ["R2.2"]}, press),
+            ("a plain resistor is none", apart.format("GND: none; KEY: none"), True, [resistor], {"KEY": ["R1.1"], "GND": ["R1.2"]}, press),
+            ("a load at a connector", None, False, [jack], {"OUT": ["J1.1"], "GND": ["J1.2"]}, (load,)),
+            ("a load at one connector, the ground at another", None, False, [jack, motor], {"OUT": ["M1.1"], "GND": ["J1.2", "M1.2"]}, (load,)),
+            ("a load nowhere", load_missing.format("OUT"), True, [jack, resistor], {"OUT": ["R1.1"], "GND": ["J1.2", "R1.2"]}, (load,)),
+            ("an IC's supply current", inside.format("U2"), False, [amplifier, jack], {"V+": ["U2.3"], "GND": ["U2.2", "J1.2"]}, (source("IQ", "V+", "GND", 1e-3, what="current"),)),
+            ("its output drives a load, it has none", load_missing.format("OUT"), True, [amplifier, jack], {"OUT": ["U2.1"], "GND": ["U2.2", "J1.2"]}, (load,)),
+            ("an output is no load", inside.format("U1"), False, [mcu, jack], {"OUT": ["U1.5"], "GND": ["J1.2"]}, (load,)),
+            ("a coil is a part", load_missing.format("OUT"), True, [mcu, jack], {"OUT": ["U1.5"], "GND": ["J1.2"]}, (element("RL", "OUT", "N1"), element("LL", "N1", "GND", "L", 1e-3))),
+            ("a load across two connectors", several.format("OUT: J1; VCC: M1"), False, [jack, motor], {"OUT": ["J1.1"], "VCC": ["M1.1"]}, (element("RL", "OUT", "VCC"),)),
+            ("a capacitor left out", None, False, [cap], {"OUT": ["C1.1"], "GND": ["C1.2"]}, (element("CL", "OUT", "GND", "C", 1e-6),)),
+            ("a capacitor is no other load", load_missing.format("GND or OUT"), True, [cap], {"OUT": ["C1.1"], "GND": ["C1.2"]}, (load,)),
+        ):
+            with self.subTest(title):
+                self.judged(said, counts, parts, nets, *items)
+        faint = "right if it is a leakage or a stray capacitance, not a part"
+        for item in (element("CS", "OUT", "IN", "C", 1e-9), element("RS", "OUT", "IN", "R", 1e7), source("IL", "OUT", "IN", 1e-6, what="current"), source("IL", "OUT", "IN", -1e-6, what="current")):
+            self.judged(faint, False, [amplifier], {"OUT": ["U2.1"], "IN": ["U2.4"]}, item)
+        for item in (element("CS", "OUT", "X", "C", 1.1e-9), element("RS", "OUT", "X", "R", 9e6), source("IL", "OUT", "X", 2e-6, what="current")):
+            self.judged(load_missing.format("OUT or X"), True, [], {"OUT": ["U2.1"], "X": ["U2.4"]}, item)
+
+    def test_what_meets_at_a_private_node_is_judged_together(self) -> None:
+        jack, relay = part("J1", "", exclude=True, symbol="Connector_Generic:Conn_01x02"), part("J2", "", exclude=True, symbol="Connector_Generic:Conn_01x02")
+        nets = {"+12V": ["J1.1", "J2.1"], "GND": ["J1.2"], "COIL": ["J2.2"], "GATE": ["R1.1"]}
+        ammeter, press = source("AM", "+12V", "NA", 0), source("PRESS", "NP", "GND", None, kind="pwl")  # the button's own signal joins no two nets of the board
+        for items in ((ammeter, press, element("RC", "NA", "NB"), element("LC", "NB", "COIL", "L", 1e-3)), (press, element("LC", "NB", "COIL", "L", 1e-3), ammeter, element("RC", "NA", "NB"))):
+            stimuli, elements = [i for i in items if hasattr(i, "source")], [i for i in items if not hasattr(i, "source")]
+            self.assertEqual(precheck.joined_in_simulation_only(design([jack, relay], nets, stimuli=stimuli, elements=elements)), ([], []))
+        self.judged("no load left out of it (a connector, a motor) is on GATE", True, [jack, relay], nets, ammeter, element("RC", "NA", "NB"), element("LC", "NB", "GATE", "L", 1e-3))
+        self.judged("no source left out of it (a connector, a battery, a regulator) is on GATE", True, [jack, relay], nets, source("VS", "NA", "GND", 5), element("RS", "NA", "GATE"))  # with its series resistor
+        self.judged("no load left out of it (a connector, a motor) is on GATE", True, [jack, relay], nets, element("RA", "NA", "+12V"), element("RB", "NA", "GATE"), element("RC", "NA", "GND"))  # three nets, said once
 
     def test_a_model_port_named_as_the_ground_is_on_the_ground_net(self) -> None:
         """ngspice joins it to the ground whatever the netlist says, so an IC with its ground pin on the supply PASSes."""
@@ -218,6 +353,128 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(precheck.placement_notes(f"placed; {missed}; placement.functional 1: 15 footprints"), [missed])  # whole, with the pins it is about
         opening = "UNVERIFIED: J1 mating direction requires mechanical intent; edge placement alone does not establish the opening"
         self.assertEqual(precheck.placement_notes(f"placed; {opening}; UNVERIFIED: oscillator routed lengths"), [opening.partition(";")[0]])
+        ignored = "pcb.placement='functional' not understood (the only answer is 'skip'); placing as usual"
+        self.assertEqual(precheck.placement_notes(f"placed; {ignored}"), [ignored.partition(";")[0]])
+
+    def test_the_side_a_connector_opens_to(self) -> None:
+        plain = ((0, 0), (5, 0)), (-3, -6, 8, 5)
+        for shape, side in (
+            (TERMINAL, (0, 1)), (SOCKET, (0, 1)), (HEADER, (1, 0)),
+            (footprint("Connector_X:S", ((0, 0),), (-11, -2, 2, 2)), (-1, 0)), (footprint("Connector_X:S", ((0, 0),), (-2, -11, 2, 2)), (0, -1)),
+            (footprint("Connector_X:S", ((0, 0),), (-2, -2, 2, 3.9)), None), (footprint("Connector_X:S", ((0, 0),), (-2, -2, 2, 4)), (0, 1)),  # the body 1 mm to one side
+            (footprint("Connector_X:S", ((0, 0),), None), None), (footprint("Connector_X:S", (), (0, 0, 9, 1), ("MP", 0, 0)), None),
+            (footprint("TerminalBlock_X:T", *plain), None),  # no triangle: a barrier strip
+            (footprint("TerminalBlock_X:T", *plain, node=(polygon((0, -5.1), (0.4, -5.7), (-0.4, -5.7)),)), None),
+            (footprint("TerminalBlock_X:T", *plain, node=(polygon((0, 5), (1, 6), layer="F.Fab"), polygon((0, 5), (1, 6), kind="fp_line"), ["descr", "wires"])), None),
+        ):
+            with self.subTest(shape.lib_id, box=vars(shape.courtyard) if shape.courtyard else None):
+                self.assertEqual(precheck.opening(shape), side)
+
+    def layout(self, connectors: dict, parts: dict | None = None, size: tuple = (43.87, 26.62), origin: tuple = (0.0, 0.0)) -> tuple:
+        """The board with connectors (reference to footprint, x, y, rotation, side) and other parts (reference to x, y), and what is said of it."""
+        shapes = {ref: at[0] for ref, at in connectors.items()}
+        shapes.update(dict.fromkeys(parts or {}, footprint("Resistor_SMD:R", ((-1, 0), (1, 0)), (-1.5, -1, 1.5, 1))))
+        components = [SimpleNamespace(ref=ref, footprint=SimpleNamespace(**dict(zip(("library", "name"), shape.lib_id.split(":"))))) for ref, shape in shapes.items()]
+        pcb = board(placements=[placed(ref, *at[1:]) for ref, at in connectors.items()] + [placed(ref, *at) for ref, at in (parts or {}).items()])
+        vars(pcb.outline).update(width_mm=size[0], height_mm=size[1], origin_x_mm=origin[0], origin_y_mm=origin[1])
+        by_name = {shape.lib_id: shape for shape in shapes.values()}
+        ir = SimpleNamespace(components=components, pcb=pcb)
+        said, moved, area = precheck.openings(ir, lambda named: by_name[f"{named.library}:{named.name}"], box_of, to_board)
+        for ref, (x, y, rotation) in moved.items():  # what is promised: at an edge, open to the outside, 2 mm from it, 1 mm from everything
+            old = pcb.placement(ref)
+            pcb.placements[pcb.placements.index(old)] = placed(ref, x, y, rotation, old.side.value)
+        vars(pcb.outline).update(width_mm=area[2] - area[0], height_mm=area[3] - area[1])
+        boxes = {ref: vars(box_of(pcb.placement(ref), shape)) for ref, shape in shapes.items()}
+        gap = {ref: 0.1 if ref in connectors and "USB" in connectors[ref][0].lib_id else 2.0 for ref in shapes}  # a USB plug is thicker than its socket: it needs the edge
+        for ref in moved:
+            box = boxes[ref]
+            away = [box["x1"] - area[0], box["y1"] - area[1], area[2] - box["x2"], area[3] - box["y2"]]
+            self.assertAlmostEqual(min(away), gap[ref], places=6)
+            self.assertGreater(sorted(away)[1], 2 - 1e-6)
+            for other in set(boxes) - {ref}:
+                away = boxes[other]
+                self.assertGreater(max(away["x1"] - box["x2"], box["x1"] - away["x2"], away["y1"] - box["y2"], box["y1"] - away["y2"]), 1 - 1e-6, (ref, other))
+        again, nothing, same = precheck.openings(ir, lambda named: by_name[f"{named.library}:{named.name}"], box_of, to_board)
+        self.assertEqual([line for ref, line in again.items() if not line.endswith(f"edge, {gap[ref]:.1f} mm of board in front of it") and (ref in moved or "board.json" in line)], [])
+        self.assertEqual((nothing, same[2:]), ({}, area[2:]))
+        return said, moved, area
+
+    def test_a_part_whose_pins_are_not_its_pads_is_named_before_anything_is_built(self) -> None:
+        jack = footprint("Connector_Audio:J", ((0, 0), (1, 0)), None, ("R1", 2, 0), ("NP", 3, 0), ("", 4, 0))
+        for pins, said in ((("1", "2", "R1"), None), (("1", "2", "R1", "NP"), None), (("1", "2", "R"), "R, R1"), (("1", "2"), "R1"), (("1", "2", "R1", "10", "3"), "10, 3")):
+            part_ = SimpleNamespace(ref="J1", footprint=SimpleNamespace(library="Connector_Audio", name="J"), pins=[SimpleNamespace(number=n) for n in pins])
+            other = SimpleNamespace(ref="H1", footprint=None, pins=[])
+            line = f"J1: Connector_Audio:J has the pads 1, 2, NP, R1, the symbol the pins {', '.join(sorted(pins))}; not on both: {said}"
+            self.assertEqual(precheck.unfit(SimpleNamespace(components=[other, part_]), lambda named: jack), [line] if said else [], pins)
+
+    def test_where_a_connector_opens_to_is_said_and_board_json_has_it_at_an_edge(self) -> None:
+        there = "; board.json has it at an edge, open to the outside"
+        said, moved, area = self.layout({"J1": (TERMINAL, 15.0, 8.0), "J2": (TERMINAL, 30.0, 19.62), "J3": (HEADER, 13.0, 15.0)}, {"R1": (30.0, 6.0)})
+        self.assertEqual(said, {"J1": "J1 opens to the lower edge, 13.6 mm of board in front of it" + there, "J2": "J2 opens to the lower edge, 2.0 mm of board in front of it",
+                                "J3": "J3 opens to the right edge, 19.9 mm of board in front of it" + there})
+        self.assertEqual(moved["J1"], (20.0, 7.0, 180.0))  # on its spot, its back was to that edge
+        self.assertEqual((area, sorted(moved)), ((0.0, 0.0, 43.87, 26.62), ["J1", "J3"]))
+
+    def test_every_way_a_connector_can_stand_ends_open_to_the_outside(self) -> None:
+        for shape in (TERMINAL, SOCKET, HEADER):
+            for rotation in (0.0, 90.0, 180.0, 270.0):
+                for side in ("top", "bottom"):
+                    for x, y in ((20.0, 15.0), (30.0, 25.0), (45.0, 20.0), (11.0, 37.0)):  # the last one in a corner
+                        with self.subTest(shape.lib_id, rotation=rotation, side=side, at=(x, y)):
+                            said, moved, area = self.layout({"J1": (shape, x, y, rotation, side)}, {"R1": (12.0, 8.0)}, size=(60.0, 40.0), origin=(5.0, 3.0))
+                            self.assertEqual(area, (5.0, 3.0, 65.0, 43.0))
+                            self.assertEqual("J1" in moved, float(re.search(r", ([\d.]+) mm", said["J1"]).group(1)) > (1.1 if shape is SOCKET else 3))
+
+    def test_a_board_without_room_at_its_edges_grows(self) -> None:
+        crowd = {f"R{n}": (3.5 + 4 * (n % 5), 3.0 + 3 * (n // 5)) for n in range(25)}  # 21 x 18 mm full of parts
+        said, moved, area = self.layout({"J1": (TERMINAL, 9.0, 27.0)}, crowd, size=(23.0, 34.0))
+        self.assertEqual(area, (0.0, 0.0, 23.0, 34.0))  # there is room below
+        said, moved, area = self.layout({"J1": (TERMINAL, 9.0, 9.0)}, {**crowd, "R9": (3.5, 3.0)}, size=(23.0, 18.0))
+        self.assertEqual((area, list(moved)), ((0.0, 0.0, 35.0, 18.0), ["J1"]))  # to the right, by the terminal's depth and a gap: less board than 12 mm more height
+        self.assertTrue(said["J1"].endswith("; board.json has it at an edge, open to the outside, on a board of 35 x 18 mm"), said)
+        less = {ref: at for ref, at in crowd.items() if at[0] < 11}  # a terminal at the right edge that is no longer there on the larger board
+        said, moved, area = self.layout({"J1": (TERMINAL, 9.0, 9.0), "J2": (TERMINAL, 18.0, 6.0, 90.0)}, less, size=(25.0, 18.0))
+        self.assertEqual((said["J2"], sorted(moved)), ("J2 opens to the right edge, 2.0 mm of board in front of it", ["J1", "J2"]))
+        self.assertGreater(area[2], 25.0)
+        long_one = footprint("TerminalBlock_X:T_1x12_Horizontal", ((0, 0), (55, 0)), (-3, -6, 58, 5), node=TERMINAL.node[2:])
+        said, moved, area = self.layout({"J1": (long_one, 9.0, 9.0)}, size=(23.0, 18.0))  # longer than every edge
+        self.assertEqual((moved, area), ({}, (0.0, 0.0, 23.0, 18.0)))
+        self.assertEqual(said, {"J1": "J1 opens to the lower edge, 4.0 mm of board in front of it: turn it or move it (J1 is at 9, 9 mm, turned 0 degrees, on the 23 x 18 mm board)"})
+
+    def test_a_connector_plugged_from_above_or_of_another_kind_is_not_mentioned(self) -> None:
+        for name in ("Connector_X:H_1x02_Vertical", "Connector_USB:USB_A_Vertical", "TerminalBlock_X:T_Vertical", "Connector_X:H_1x02", "Resistor_THT:R_Horizontal", "Connector_Wire:W"):
+            self.assertEqual(self.layout({"J1": (footprint(name, ((0, 0),), (-2, -2, 9, 2)), 15.0, 8.0)}), ({}, {}, (0.0, 0.0, 43.87, 26.62)), name)
+        for name in ("Connector_USB:USB_C", "Connector_X:H_RightAngle", "Connector_X:Right_Angle", "TerminalBlock:T", "Connector_RJ:RJ45", "Connector_X:x_horizontal"):
+            said, moved, _ = self.layout({"J1": (footprint(name, ((0, 0),), (-2, -2, 2, 2)), 15.0, 8.0)})
+            self.assertEqual((said, moved), ({"J1": "J1: its footprint does not show which way it opens (J1 is at 15, 8 mm, turned 0 degrees, on the 43.87 x 26.62 mm board)"}, {}), name)
+        ir = SimpleNamespace(components=[SimpleNamespace(ref="J1", footprint=None), SimpleNamespace(ref="J2", footprint=SimpleNamespace(library="Connector_USB", name="USB_C"))], pcb=board(placements=[placed("J1", 1, 1)]))
+        self.assertEqual(precheck.openings(ir, None, None, None)[:2], ({}, {}))  # no footprint; not placed
+        ir.pcb.placements.append(placed("J2", 1, 1))
+        self.assertEqual(precheck.openings(ir, lambda named: SOCKET, lambda at, shape: None, None)[:2], ({}, {}))  # nothing of it on the board
+
+    def test_the_tools_note_about_the_opening_is_kept_for_a_part_that_is_not_mentioned(self) -> None:
+        note = "UNVERIFIED: J1 mating direction requires mechanical intent"
+        self.assertEqual(precheck.where_it_is(note, board(placements=[placed("J11", 1, 1), placed("J1", 17.37, 6.35, 90)])),
+                         f"{note} (J1 is at 17.37, 6.35 mm, turned 90 degrees, on the 43.87 x 26.62 mm board)")
+        for other in ("C2: unassociated", "UNVERIFIED: J2 mating direction requires mechanical intent"):
+            self.assertEqual(precheck.where_it_is(other, board(placements=[placed("J1", 1, 1)])), other)
+
+    def test_the_board_the_tool_chose_is_one_line(self) -> None:
+        track, via = (lambda width: SimpleNamespace(width_mm=width)), (lambda kind=None: SimpleNamespace(kind=kind))
+        self.assertEqual(precheck.board_line(board(tracks=[track(0.4), track(0.25), track(0.4)], vias=[via("micro"), via(), via()])), "43.87 x 26.62 mm, 2 copper layers, tracks 0.25 and 0.4 mm wide, good for about 0.9 A, vias: 2 through, 1 micro")
+        self.assertEqual(precheck.board_line(board(tracks=[track(0.4)], vias=[via("blind")])), "43.87 x 26.62 mm, 2 copper layers, tracks 0.4 mm wide, good for about 1.2 A, vias: 1 blind")
+        self.assertEqual(precheck.board_line(board()), "43.87 x 26.62 mm, 2 copper layers, no tracks")
+
+    def test_the_placement_as_a_board_section(self) -> None:
+        layout = board(placements=[placed("H1", 6, 6), placed("J1", 17.37, 6.350000001, 90.0), placed("R1", 9, 9, side="bottom")])  # H1: a mounting hole the placement added, no part of the file
+        area = (0.0, 0.0, 43.87, 26.6200001)
+        text = precheck.board_section(layout, {"J1", "R1", "R2"}, {}, area)
+        self.assertEqual(json.loads(text), {"outline": {"width_mm": 43.87, "height_mm": 26.62}, "fixed": [
+            {"ref": "J1", "x_mm": 17.37, "y_mm": 6.35, "rotation_deg": 90.0}, {"ref": "R1", "x_mm": 9, "y_mm": 9, "rotation_deg": 0.0, "side": "bottom"}]})
+        self.assertEqual(len(text.splitlines()), 5)  # a line per part: easy to change one
+        moved = json.loads(precheck.board_section(layout, {"J1", "R1"}, {"R1": (20.00001, 3, 270.0)}, (2.0, 0.0, 52.5, 30.0)))
+        self.assertEqual(moved["outline"], {"width_mm": 50.5, "height_mm": 30.0, "origin_x_mm": 2.0})
+        self.assertEqual(moved["fixed"][1], {"ref": "R1", "x_mm": 20.0, "y_mm": 3, "rotation_deg": 270.0, "side": "bottom"})
 
     def test_what_the_silkscreen_says_about_the_users_board(self) -> None:
         said = ("1 proposal(s) applied; silkscreen.place 0.1: 7 reference(s) on the silkscreen, 2 connector pin label(s) placed, 3 skipped, no title; silkscreen title not placed: no board corner has room for the box"
@@ -230,6 +487,9 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(precheck.unlabelled_pins(said, labelled, place), [f"no printed label at {pads[1]} {board}"])  # the file's own texts name the pads of TB1
         self.assertEqual(precheck.unlabelled_pins(said, design([], {}, texts=(("user", "TB1"), ("user", "TB2"))), place), [])
         self.assertEqual(precheck.unlabelled_pins(said.partition("; silkscreen: pin")[0], design([], {}), place), [])
+        other = said.replace("TB1.1 V+", "J_PWR1.1 V+").replace("TB1.2 GND", "Jx2.2 GND")
+        self.assertIn("at J_PWR1.1 V+ (pad at 17.21, 20.5 mm), Jx2.2 GND (pad at 17.21, 21.5 mm), TB2.10 COIL_SW (", precheck.unlabelled_pins(other, design([], {}), place)[0])
+        self.assertIn("at TB1.1 V+ (its footprint has no such pad), TB1.2 GND (pad at ", precheck.unlabelled_pins(said, design([], {}), lambda ref, number: place(ref, number) if number != "1" else None)[0])
 
     def test_a_violation_is_one_line_with_its_places(self) -> None:
         found = SimpleNamespace(details={"errors": [], "warnings": [{"type": "net_conflict", "description": "Pad missing net", "items": [{"description": "Pad 4 of U1"}, {"description": "Pad 5 of U1"}]}]})
@@ -239,9 +499,12 @@ class ReadingTest(unittest.TestCase):
 class FindingsTest(unittest.TestCase):
     """What is printed about the outcomes, what of it counts as not passed, and the exit code: without ai-eda, so CI holds it too."""
 
+    opens: dict = {}
+
     def look(self, ir: SimpleNamespace, **changed: SimpleNamespace) -> tuple:
         outcomes = {"PLACEMENT": outcome("NOT_VERIFIED", "placed"), "SPICE": outcome("PASS", "ran"), "ERC": outcome("PASS", "0"), "DRC": outcome("PASS", "0"), **changed}
-        return precheck.findings(ir, outcomes, place)
+        found = precheck.readings(ir), precheck.simulated(ir, outcomes["SPICE"]), precheck.laid_out(ir, outcomes, place, self.opens)
+        return [line for lines, _ in found for line in lines], [item for _, bad in found for item in bad]
 
     def test_a_file_that_passes(self) -> None:
         ir = design([part("R1", "10k", "R", number=1e4)], {}, results=(result("spice", "PASS"), result("spice.gain", "PASS", "2.0"), result("component.fit", "NOT_VERIFIED"), result("kicad.erc", "PASS")))
@@ -254,6 +517,8 @@ class FindingsTest(unittest.TestCase):
             ({"SPICE": outcome("UNRESOLVED", "coarse")}, "SPICE UNRESOLVED: coarse", "SPICE UNRESOLVED"),
             ({"ERC": outcome("FAIL", "1 error")}, "ERC FAIL: 1 error", "ERC FAIL"),
             ({"DRC": outcome("NOT_VERIFIED", "kicad-cli not available")}, "DRC NOT_VERIFIED: kicad-cli not available", "DRC NOT_VERIFIED"),
+            ({"PLACEMENT": outcome("NOT_VERIFIED", "placed; pcb.routing='no' not understood (the only answers are 'skip' and 'partial'); routing as usual")},
+             "PLACEMENT pcb.routing='no' not understood (the only answers are 'skip' and 'partial')", "answers not understood"),  # an answer that did nothing: the user would get another board
         ):
             with self.subTest(line):
                 lines, found = self.look(design([], {}), **changed)
@@ -272,11 +537,25 @@ class FindingsTest(unittest.TestCase):
 
     def test_what_is_printed_to_look_at_does_not_fail_the_file(self) -> None:
         ir = design([part("L1", "600R@100MHz", "L", number=1e-6), part("J1", "", exclude=True)], {"EN": ["J1.1"], "GND": ["J1.2", "J1.3"], "V": ["J1.4"], "W": ["J1.5"]}, stimuli=(source("LOW", "EN", "GND", 0),))
-        lines, bad = self.look(ir, PLACEMENT=outcome("NOT_VERIFIED", "placed; C2: unassociated; silkscreen: pin label(s) skipped (never overlapped): J1.1 VIN: within 0.3 mm of the board edge"))
-        self.assertEqual((lines[0], lines[-2:], bad), ("PLACEMENT C2: unassociated", [
+        ir.pcb.placements = [placed("J1", 5, 6)]
+        lines, bad = self.look(ir, PLACEMENT=outcome("NOT_VERIFIED", "placed; C2: unassociated; UNVERIFIED: J1 mating direction requires mechanical intent; edge; silkscreen: pin label(s) skipped (never overlapped): J1.1 VIN: within 0.3 mm of the board edge"))
+        self.assertEqual((lines[:2], bad), ([
             "VALUE L1: value '600R@100MHz' is not read as a number; 1e-06 is simulated, compare the two yourself",
             "OPEN? the 0 V stimulus LOW joins the nets EN and GND in the simulation; on the board only J1 can"], []))
-        self.assertTrue(lines[1].startswith("PLACEMENT no printed label at J1.1 VIN (pad at 17.21, 20.5 mm) on the "), lines[1])
+        self.assertEqual(lines[2:5], ["SPICE PASS: ran", "PLACEMENT C2: unassociated", "PLACEMENT UNVERIFIED: J1 mating direction requires mechanical intent (J1 is at 5, 6 mm, turned 0 degrees, on the 43.87 x 26.62 mm board)"])
+        self.assertTrue(lines[5].startswith("PLACEMENT no printed label at J1.1 VIN (pad at 17.21, 20.5 mm) on the "), lines[5])
+        self.assertEqual(lines[6:], ["BOARD 43.87 x 26.62 mm, 2 copper layers, no tracks", "ERC PASS: 0", "DRC PASS: 0"])
+
+    def test_where_a_connector_opens_to_stands_in_place_of_the_tools_note(self) -> None:
+        note = "UNVERIFIED: {} mating direction requires mechanical intent"
+        self.opens = {"J1": "J1 opens to the left edge", "J3": "J3 opens to the right edge"}
+        lines, bad = self.look(design([], {}), PLACEMENT=outcome("NOT_VERIFIED", "; ".join(["placed", note.format("J1"), "C2: unassociated", note.format("J11"), note.format("XJ1")])))
+        self.assertEqual((lines[1:6], bad), (["PLACEMENT C2: unassociated", f"PLACEMENT {note.format('J11')}", f"PLACEMENT {note.format('XJ1')}", "PLACEMENT J1 opens to the left edge", "PLACEMENT J3 opens to the right edge"], []))
+
+    def test_a_board_that_is_not_there_is_not_described(self) -> None:
+        ir = design([], {})
+        ir.pcb = None
+        self.assertEqual(self.look(ir, PLACEMENT=outcome("NEEDS_USER", "not placed: no way"))[0], ["SPICE PASS: ran", "PLACEMENT not placed: no way", "ERC PASS: 0", "DRC PASS: 0"])
 
     def test_a_violation_is_shown_under_its_check(self) -> None:
         erc = result("kicad.erc", "FAIL", errors=[{"type": "pin_not_driven", "description": "Input Power pin not driven", "items": [{"description": "Pin 5 of U1"}]}])
@@ -390,20 +669,52 @@ class RealRunTest(unittest.TestCase):
 
     def test_the_example_passes_and_nothing_is_left_behind(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            code, out, err = self.check(tmp, self.example(), "--pictures", str(Path(tmp) / "look"))
+            look = Path(tmp) / "look"
+            look.mkdir()
+            for name in ("notes.txt", "schematic.png"):  # the second one is an earlier run's: it must not be taken for this one's
+                (look / name).write_text("old", encoding="utf-8")
+            code, out, err = self.check(tmp, self.example(), "--pictures", str(look))
             self.assertEqual((code, err), (0, ""), out)
-            for line in ("SPICE PASS: ", "ERC PASS: ", "DRC PASS: ", "RESULT: simulation, ERC and DRC PASS and nothing FAILs. This is not the project's verdict"):
-                self.assertIn("\n" + line, out)
+            order = [out.index("\n" + line) for line in ("WIRING", "SPICE PASS: ", "Now the board", "BOARD ", "ERC PASS: ", "DRC PASS: ", "RESULT: simulation, ERC and DRC PASS and nothing FAILs. This is not the project's verdict")]
+            self.assertEqual(order, sorted(order))  # what is known within seconds comes first
+            self.assertRegex(out, r"\nBOARD [\d.]+ x [\d.]+ mm, 2 copper layers, tracks 0.4 mm wide, good for about 1.2 A")
             self.assertNotIn(tmp + os.sep + "precheck_", out)
             self.assertEqual({p.name for p in Path(tmp).iterdir()} - {"org.kicad.kicad"}, {"design.json", "look"})  # the first is kicad-cli's own
-            drawn = ["board_bottom.png", "board_bottom.svg", "board_top.png", "board_top.svg", "schematic.png", "schematic.svg"]
+            drawn = ["board.json", "board_bottom.png", "board_bottom.svg", "board_top.png", "board_top.svg", "notes.txt", "schematic.png", "schematic.svg"]
             if "\nno PNG of the schematic: no Chromium-family browser found" in out:
                 drawn.remove("schematic.png")
-            self.assertEqual(sorted(p.name for p in (Path(tmp) / "look").iterdir()), drawn)
+            self.assertEqual(sorted(p.name for p in look.iterdir()), drawn)
+            code, out, err = self.check(str(look), self.example(), "--pictures", str(look), name="board.json")
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("which is the design file", err)
+            self.assertEqual(json.loads((look / "board.json").read_text(encoding="utf-8")), self.example())
             (Path(tmp) / "a file").write_text("", encoding="utf-8")
             code, out, err = self.check(tmp, self.example(), "--pictures", str(Path(tmp) / "a file"))
             self.assertEqual((code, out), (2, ""))  # before anything runs, not after all of it
             self.assertIn("a file", err)
+
+    def test_a_terminal_that_opens_into_the_board_is_at_an_edge_in_board_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wired, look = self.example(), Path(tmp) / "look"
+            part = next(c for c in wired["components"] if c["ref"] == "J1")
+            part.update(symbol="Connector:Screw_Terminal_01x03", footprint="TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-3_1x03_P5.00mm_Horizontal")
+            code, out, err = self.check(tmp, wired, "--pictures", str(look), "--answer", "pcb.placement_policy=functional")
+            self.assertEqual((code, err), (0, ""), out)
+            self.assertRegex(out, r"\nPLACEMENT J1 opens to the \w+ edge, \d\d\.\d mm of board in front of it; board\.json has it at an edge, open to the outside")
+            wired["board"] = json.loads((look / "board.json").read_text(encoding="utf-8"))  # as it is: the `board` section of the same file
+            code, out, err = self.check(tmp, wired)
+            self.assertEqual((code, err), (0, ""), out)
+            self.assertRegex(out, r"\nPLACEMENT J1 opens to the \w+ edge, 2\.0 mm of board in front of it\n")
+            size = wired["board"]["outline"]
+            self.assertIn(f"\nBOARD {size['width_mm']:g} x {size['height_mm']:g} mm, 2 copper layers", out)
+            del wired["board"]
+            part.update(symbol="Connector_Audio:AudioJack3", footprint="Connector_Audio:Jack_3.5mm_PJ320D_Horizontal")
+            for net in wired["nets"]:
+                net["pins"] = [{"J1.1": "J1.T", "J1.2": "J1.R", "J1.3": "J1.S"}.get(pin, pin) for pin in net["pins"]]
+            code, out, err = self.check(tmp, wired, "--answer", "pcb.placement_policy=functional")
+            self.assertEqual((code, err), (1, ""), out)
+            self.assertIn("\nPADS J1: Connector_Audio:Jack_3.5mm_PJ320D_Horizontal has the pads R1, R2, S, T, the symbol the pins R, S, T; not on both: R, R1, R2\n", out)
+            self.assertNotIn("\nBOARD", out)
 
     def test_a_wrong_file_is_found_before_anyone_confirms_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

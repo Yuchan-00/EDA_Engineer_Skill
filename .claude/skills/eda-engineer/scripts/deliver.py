@@ -60,7 +60,7 @@ PRINT_FLAGS = (
 )
 OK_STATUSES = ("PASS", "NOT_APPLICABLE")
 
-#: every sentence the two reports and the zip's README.txt print, per language (the pipeline's own messages are copied as they are: English)
+#: every sentence the two reports and the zip's README.txt print, per language (the pipeline's own messages, and what a program answered, are copied as they are: English)
 TEXT: dict[str, dict[str, str]] = {
     "ko": {
         "summary_stem": "주요결과_보고서", "detail_stem": "상세_보고서", "summary_title": "주요 결과물 보고서", "detail_title": "상세 보고서",
@@ -75,12 +75,14 @@ TEXT: dict[str, dict[str, str]] = {
         "no_exp": "시뮬레이션 기대값이 없습니다.", "other_checks": "계산·부품 적합성 검사", "check": "검사", "see_detail": "단계별 메시지 전문과 검사별 내용은 상세 보고서에 있습니다.",
         "layers": "층", "placed": "부품 배치 수", "tracks": "트랙 / 비아", "pcb_compile": "PCB 컴파일", "mfg": "제조 출력", "gerbers": "Gerber·드릴 파일", "nofile": "없음",
         "top": "앞면: F.Cu, F.Silkscreen, 외곽선", "bottom": "뒷면: B.Cu, B.Silkscreen, 외곽선 (뒤집어 본 그림)", "no_board_pic": "보드 그림 없음: kicad-cli를 찾지 못했거나 보드 파일이 없습니다.",
-        "all_pass": "모든 단계가 PASS 또는 NOT_APPLICABLE입니다.", "latest": "검사별 최신 결과", "reason": "이유 (요약)",
+        "all_pass": "모든 단계가 PASS 또는 NOT_APPLICABLE입니다.", "latest": "검사별 최신 결과", "reason": "뜻과 할 일 / 도구의 메시지 (영어, 줄임)",
         "detail_intro": "단계별 결과와 요구사항 전문, 그리고 파이프라인이 쓴 보고서 {n}개를 한 문서로 묶었습니다. 파이프라인 보고서의 내용은 고치지 않았습니다.", "toc": "목차",
         "ch_stages": "단계별 결과 (메시지 전문)", "ch_reqs": "요구사항과 출처", "missing_reports": "다음 파이프라인 보고서가 없어 묶지 못했습니다(먼저 `ai-eda stage-reports <ir.json>` 실행):",
         "h_net": "넷 분석", "net": "넷", "kind": "종류", "net_class": "클래스", "pins": "연결된 핀", "segments": "배선 조각", "length": "동박 길이 (mm)", "vias": "비아", "on_layers": "층",
         "net_note": "넷 {n}개: 배선된 넷 {r}개, 핀이 둘 이상인데 배선 조각이 없는 넷 {u}개. 길이는 IR에 기록된 트랙 조각의 길이를 더한 값입니다(판정 아님).",
         "net_more": "긴 순서로 {k}개만 실었습니다. 전체 {n}개는 상세 보고서의 넷 분석 장에 있습니다.", "ch_nets": "넷 분석 (전체)",
+        "calculated": "이 판정은 회로를 모델로 계산한 값에 대한 것이며, 실제 부품을 재어 본 것이 아닙니다. 부품값은 모두 기준값이고 온도는 {c} °C 하나입니다(허용오차와 다른 온도는 계산하지 않음).",
+        "models": "계산에 쓴 모델 (설계에 적힌 설명)", "excluded": "계산에 넣지 않은 부품: {refs}.",
         "wave": "시뮬레이션 파형", "wave_cap": "해석 {a} — ngspice 결과 파일 {f} ({n}점{s})에서 그린 것. 그림은 값을 다시 계산하지 않습니다.", "wave_stride": ", {k}점 묶음마다 첫 점과 가장 낮은 점, 가장 높은 점만 표시", "wave_some": " 벡터 {m}개 중 {d}개만 그렸습니다.",
         "no_raw": "해석 {a}: 읽을 수 있는 결과 파일 {f}이(가) 없어 파형을 그리지 못했습니다. 시뮬레이션의 판정은 위 SPICE 단계의 상태를 보십시오.",
         "op_note": "해석 {a}는 동작점(한 점) 해석이라 파형이 없습니다. 결과 파일 {f}의 값:", "vector": "벡터", "x_time": "시간 (s)", "x_freq": "주파수 (Hz)", "x_sweep": "스윕",
@@ -93,13 +95,46 @@ TEXT: dict[str, dict[str, str]] = {
         "c_foot": "이 문서는 ai-eda 파이프라인의 기록(ir.json, pipeline.json)에서 자동으로 만들어졌습니다. 상태와 수치는 파이프라인이 기록한 그대로이며, 이 문서가 새로 판정한 것은 없습니다.",
         "from_file": "부품과 회로 값에 붙은 '사용자 요구사항'(user_requirement)이라는 출처는, 사용자가 표로 확인한 설계 파일에 그 값이 있다는 뜻입니다. 사용자가 직접 정한 값이라는 뜻은 아닙니다.",
         "r_title": "{name} - ai-eda 파이프라인 결과물", "r_open": "KiCad 10으로 여십시오: {name}.kicad_pro", "r_stages": "단계별 결과 (pipeline.json에서 옮긴 것이며, 제작 승인이 아닙니다):",
+        "mismatch": "파이프라인 기록과 설계 기록이 맞지 않습니다(PIPELINE/IR HASH MISMATCH): pipeline.json에 적힌 ir_file_sha256이 지금의 ir.json과 다릅니다. 단계별 결과는 지금의 ir.json에 대한 것이 아닙니다.",
+        "s_aborted": "{stage} 단계에서 중단되었습니다({why}). 그 뒤의 단계는 실행되지 않았습니다", "s_blocked": "{stage} 단계에서 꼭 필요한 질문에 답이 없어 멈췄습니다. 그 뒤의 단계는 실행되지 않았습니다",
+        "s_short": "{stage} 단계까지만 실행되었습니다. 그 뒤의 단계는 실행되지 않았습니다",
+        "n_stopped": "실행이 끝까지 가지 않았습니다: {why}. 폴더에 이전 실행의 파일이 남아 있을 수 있으며, 그것은 이번 실행의 결과가 아닙니다.",
+        "n_moved": "pipeline.json은 다른 ir.json({path})에 대한 기록입니다. 폴더를 복사했거나 옮긴 것입니다. `ai-eda relocate`와 `ai-eda run`을 실행하면 이 프로젝트의 기록이 됩니다{keep}.",
+        "keep": "(바뀐 파일의 사본을 먼저 남기십시오. 실행하면 그 파일을 다시 씁니다)",
+        "n_no_pictures": "그림을 그리지 못했습니다. kicad-cli를 찾지 못했거나(KICAD_CLI로 지정) 내보내기에 실패했습니다. KiCad 파일을 직접 여십시오.",
+        "n_missing": "상세 보고서에 묶지 못한 보고서(없음): {f}. 먼저 {command} 명령을 실행하십시오.",
+        "n_older": "마지막 실행보다 오래된 채로 묶은 보고서: {f}. `ai-eda stage-reports <ir.json>` / `ai-eda report <ir.json>` 명령을 실행하면 다시 만들어집니다.",
+        "n_no_pdf": "{stem}.pdf를 만들지 못했습니다: {why}. 같은 내용의 .html 파일이 있습니다.", "no_browser": "Chrome이나 Edge 같은 Chromium 계열 브라우저를 찾지 못했습니다(AI_EDA_BROWSER로 지정)",
+        # what a stage that did not pass means for the reader, and what to do; whether it failed or was not verified is in its status
+        "w_requirement_analysis": "요구사항은 답으로 받은 값만 기록했습니다. 첫 절의 요구사항이 원하신 것과 같은지 보십시오.",
+        "w_missing_information": "빠뜨린 조건이 있는지는 검토하지 않았습니다. 꼭 필요한 조건이 첫 절의 요구사항에 모두 있는지 보십시오.",
+        "w_regulatory_research": "법규와 인증은 판단하지 않았습니다. 팔거나 남에게 줄 제품이면 따로 확인하십시오.",
+        "w_architecture": "회로 구성은 사용자가 표를 보고 확인하는 것입니다. 이 단계가 옳다고 판정한 것은 아닙니다.",
+        "w_component_selection": "실제 부품 번호와 데이터시트를 모두 확인하지는 못했습니다. 주문 전에 품번, 핀 배치, 정격을 데이터시트와 대조하십시오.",
+        "w_placement": "배치와 배선이 쓰기에 알맞은지는 판정하지 않았습니다. 커넥터가 열리는 방향과 큰 전류가 흐르는 배선의 폭을 그림에서 보십시오.",
+        "w_fab_capability": "기판 업체가 만들 수 있는 최소 폭, 간격, 구멍과 비교하지 못했습니다. 주문할 업체의 값과 비교하십시오.",
+        "w_ir_build": "설계 기록 자체의 점검 가운데 통과하지 못했거나 확인하지 못한 항목이 있습니다. 항목은 상세 보고서에 있습니다.",
+        "w_calculation": "부품값을 계산식으로 다시 맞춰 보지 못했거나 맞지 않습니다. 이 값들의 근거는 시뮬레이션뿐입니다.",
+        "w_spice": "시뮬레이션을 통과하지 못했거나 하지 못했습니다. 회로가 원하는 대로 동작한다는 근거가 없으니 이 상태로 주문하지 마십시오.",
+        "w_schematic": "회로도 파일을 만들지 못했거나 확인하지 못했습니다. 이 상태로 주문하지 마십시오.",
+        "w_erc": "회로도의 규칙 검사(ERC)를 통과하지 못했거나 하지 못했습니다. 이 상태로 주문하지 마십시오.",
+        "w_pcb": "보드 파일을 만들지 못했거나 확인하지 못했습니다. 이 상태로 주문하지 마십시오.",
+        "w_drc": "보드의 규칙 검사(DRC)를 통과하지 못했거나 하지 못했습니다. 이 상태로 주문하지 마십시오.",
+        "w_manufacturability": "이 보드를 만들 수 있는지를 기판 업체의 기준과 비교하지 못했습니다. 주문할 업체에 확인하십시오.",
+        "w_manufacturing_outputs": "제작용 파일(Gerber, 드릴, BOM)이 모두 만들어지거나 확인되지는 않았습니다. 이 상태로 주문하지 마십시오.",
+        "w_independent_review": "단계들의 결과를 서로 맞춰 보는 검토입니다. 확인하지 못했거나 맞지 않는 항목이 남아 있습니다.",
+        "w_repair": "자동으로 고치는 단계입니다. 고칠 것이 없었거나, 고치지 못한 것이 남아 있습니다.",
+        "w_release": "제작해도 된다는 승인이 아닙니다. 위 항목을 확인한 뒤 주문할지는 직접 정하십시오.",
         "r_not_pass": "PASS가 아닌 단계는 이 실행이 검증하지 않았거나 실패한 것입니다. 보드나 부품을 주문하기 전에 {summary}의 마지막 절을 읽으십시오.",
         "r_contents": "들어 있는 것: KiCad 프로젝트(.kicad_pro / .kicad_sch / .kicad_pcb), gerber/(층별 파일과 드릴), bom.csv(부품 목록), cpl.csv(부품 위치), SPICE 넷리스트(.cir),\n"
                       "reports/와 report.html(파이프라인이 쓴 보고서, ERC / DRC json), {out}/(보고서 두 개와 그림), ir.json과 pipeline.json(설계 기록).\n"
+                      "기판 업체에는 gerber/ 폴더만 보내면 됩니다. cpl.csv는 부품 조립까지 맡길 때 쓰며, Y값이 아래로 갈수록 커져 Gerber와 부호가 반대이므로 업체의 미리보기에서 위치를 확인하십시오.\n"
+                      "cpl.csv와 bom.csv에 H1, H2처럼 적힌 고정 구멍이 있으면 부품이 아니라 나사 구멍입니다.\n"
                       "bom.csv는 UTF-8입니다. Excel에서 두 번 누르면 한글이 깨질 수 있으니, 데이터 > 텍스트/CSV에서 가져오기에서 인코딩을 UTF-8로 골라 여십시오.\n"
                       "근거 파일, SPICE 결과·deck·raw 파일, 담을 수 있는 sources/ 문서와 3d/ 파일은 폴더에 있고 바뀌지 않았으면 함께 들어 있습니다.\n"
                       "delivery-index.json은 기록에 적힌 파일이 이 zip의 어디에 있는지를 SHA-256, 크기, 빠진 이유와 함께 적은 표입니다.",
         "r_rewritten": "기록에 있는 해시와 다른 파일 {n}개(기록된 뒤에 바뀜, delivery-index.json의 included_changed): {files}",
+        "r_outside": "기록에 적힌 파일 {n}개는 이 프로젝트 폴더 밖의 파일로 기록되어 있어 이 zip에 없습니다(목록: delivery-index.json의 outside_project).",
         "r_paths": "파이프라인의 기록과 보고서에는 설계한 컴퓨터의 폴더 경로가 그대로 들어 있습니다. 다른 사람에게 zip을 넘기기 전에 확인하십시오.",
     },
     "en": {
@@ -115,12 +150,14 @@ TEXT: dict[str, dict[str, str]] = {
         "no_exp": "There are no simulation expectations.", "other_checks": "Calculation and part-fit checks", "check": "Check", "see_detail": "Full stage messages and per-check details are in the detailed report.",
         "layers": "Layers", "placed": "Parts placed", "tracks": "Tracks / vias", "pcb_compile": "PCB compile", "mfg": "Manufacturing outputs", "gerbers": "Gerber and drill files", "nofile": "none",
         "top": "Front: F.Cu, F.Silkscreen, outline", "bottom": "Back: B.Cu, B.Silkscreen, outline (mirrored view)", "no_board_pic": "No board picture: kicad-cli was not found or the board file is missing.",
-        "all_pass": "Every stage is PASS or NOT_APPLICABLE.", "latest": "Latest result per check", "reason": "Reason (short)",
+        "all_pass": "Every stage is PASS or NOT_APPLICABLE.", "latest": "Latest result per check", "reason": "What it means and what to do / the tool's message (short)",
         "detail_intro": "Full stage results and requirements, followed by {n} report(s) the pipeline wrote, bound into one document. The pipeline's reports are not edited.", "toc": "Contents",
         "ch_stages": "Stage results (full messages)", "ch_reqs": "Requirements and their sources", "missing_reports": "These pipeline reports are missing and were not bound (run `ai-eda report <ir.json>` first):",
         "h_net": "Net analysis", "net": "Net", "kind": "Kind", "net_class": "Class", "pins": "Connected pins", "segments": "Track segments", "length": "Copper length (mm)", "vias": "Vias", "on_layers": "Layers",
         "net_note": "{n} net(s): {r} routed, {u} with two or more pins and no track segment. The length is the sum of the track segments recorded in the IR (not a verdict).",
         "net_more": "Only the {k} longest are shown. All {n} are in the net analysis chapter of the detailed report.", "ch_nets": "Net analysis (complete)",
+        "calculated": "These verdicts are about values calculated with models, not about measurements of real parts. Every part has its nominal value and the temperature is {c} °C alone (no tolerances, no other temperature).",
+        "models": "Models used (as the design describes them)", "excluded": "Parts left out of the calculation: {refs}.",
         "wave": "Simulation waveform", "wave_cap": "Analysis {a} — drawn from the ngspice result file {f} ({n} point(s){s}). The picture recomputes nothing.", "wave_stride": "; of every {k} points the first, the lowest and the highest are drawn", "wave_some": " {d} of {m} vectors are drawn.",
         "no_raw": "Analysis {a}: there is no readable result file {f}, so no waveform could be drawn. For the verdict see the status of the SPICE stage above.",
         "op_note": "Analysis {a} is an operating point (one point), so it has no waveform. Values in the result file {f}:", "vector": "Vector", "x_time": "Time (s)", "x_freq": "Frequency (Hz)", "x_sweep": "Sweep",
@@ -133,13 +170,45 @@ TEXT: dict[str, dict[str, str]] = {
         "c_foot": "This document was generated from the records of the ai-eda pipeline (ir.json, pipeline.json). Every status and number is the pipeline's own; this document judges nothing anew.",
         "from_file": "The source 'user_requirement' on parts and circuit values means that the value stands in the design file the user confirmed as a table, not that the user chose it.",
         "r_title": "{name} - deliverables of the ai-eda pipeline", "r_open": "Open the KiCad project with KiCad 10: {name}.kicad_pro", "r_stages": "Stage results (copied from pipeline.json; nothing here is a release approval):",
+        "mismatch": "PIPELINE/IR HASH MISMATCH: pipeline.json's ir_file_sha256 does not match ir.json; its stage outcomes are not associated with these IR bytes.",
+        "s_aborted": "aborted in stage {stage} ({why}); the stages after it were not run", "s_blocked": "blocked at stage {stage} on a required question; the stages after it were not run",
+        "s_short": "stopped after stage {stage}; the stages after it were not run",
+        "n_stopped": "The run did not finish: {why}. Files of an earlier run may still be in the folder; they are not this run's.",
+        "n_moved": "pipeline.json was recorded for another ir.json ({path}): the folder was copied or moved; run `ai-eda relocate` and `ai-eda run` to make the record this project's{keep}.",
+        "keep": " (after you kept a copy of the changed files: the run writes them again)",
+        "n_no_pictures": "No pictures were drawn: kicad-cli was not found (set KICAD_CLI) or its export failed; open the KiCad files instead.",
+        "n_missing": "Not bound into the detailed report (missing): {f}; run {command} first.",
+        "n_older": "Older than the last run and bound as they are: {f}; run `ai-eda stage-reports <ir.json>` / `ai-eda report <ir.json>` to rewrite them.",
+        "n_no_pdf": "{stem}.pdf was not written: {why}. The .html file holds the same content.", "no_browser": "no Chromium-family browser found (set AI_EDA_BROWSER)",
+        "w_requirement_analysis": "Only the values given as answers were recorded. See whether the requirements in the first section are what you asked for.",
+        "w_missing_information": "Nothing looked for conditions that were left out. See whether every one you need is among the requirements in the first section.",
+        "w_regulatory_research": "Laws and certification were not judged. Look into them if the product is to be sold or given to others.",
+        "w_architecture": "The circuit rests on the user's confirmation of its table. This stage does not say that it is right.",
+        "w_component_selection": "Not every real part number and datasheet was checked. Before ordering, compare part numbers, pins and ratings with the datasheets.",
+        "w_placement": "Whether the placement and the tracks suit the use was not judged. See in the pictures which way connectors open and how wide the tracks with much current are.",
+        "w_fab_capability": "Not compared with the smallest widths, gaps and holes a board maker can make. Compare with the one you order from.",
+        "w_ir_build": "Some checks of the design record itself did not pass or could not be made. The detailed report lists them.",
+        "w_calculation": "The part values were not recomputed from formulas, or do not agree with them. The simulation is their only evidence.",
+        "w_spice": "The simulation did not pass or was not made. There is no evidence that the circuit does what was asked: do not order in this state.",
+        "w_schematic": "The schematic file was not made or not checked. Do not order in this state.",
+        "w_erc": "The rule check of the schematic (ERC) did not pass or was not made. Do not order in this state.",
+        "w_pcb": "The board file was not made or not checked. Do not order in this state.",
+        "w_drc": "The rule check of the board (DRC) did not pass or was not made. Do not order in this state.",
+        "w_manufacturability": "Whether this board can be made was not compared with a board maker's limits. Ask the one you order from.",
+        "w_manufacturing_outputs": "Not every manufacturing file (Gerber, drill, BOM) was made or checked. Do not order in this state.",
+        "w_independent_review": "This review compares the results of the stages. Some items are not verified or do not agree.",
+        "w_repair": "The automatic repair. There was nothing to repair, or something is left unrepaired.",
+        "w_release": "This is no approval to manufacture. Check the items above, then decide yourself whether to order.",
         "r_not_pass": "A stage that is not PASS was not verified by this run or failed; read {summary}, its last section, before ordering boards or parts.",
         "r_contents": "Contents: KiCad project (.kicad_pro / .kicad_sch / .kicad_pcb), gerber/ (layers + drill), bom.csv, cpl.csv, the SPICE netlist (.cir),\n"
                       "reports/ and report.html (the pipeline's own reports, ERC / DRC json), {out}/ (the two bound reports and the pictures), ir.json and pipeline.json (the design record).\n"
+                      "A board maker needs only the folder gerber/. cpl.csv is for having the parts assembled: its Y grows downwards, the opposite sign of the Gerber files, so check the places in the assembler's preview.\n"
+                      "Rows H1, H2, ... of mounting holes in cpl.csv and bom.csv are screw holes, not parts.\n"
                       "bom.csv is UTF-8: Excel shows other than English text right after Data > From Text/CSV with the encoding UTF-8, not after a double click.\n"
                       "Referenced evidence, SPICE results/decks/rawfiles, permitted sources/ documents and 3d/ exports are included when available and unchanged.\n"
                       "delivery-index.json maps original references to paths relative to the ZIP extraction directory, with SHA-256, byte sizes and explicit omission outcomes.",
         "r_rewritten": "{n} packaged file(s) differ from the hash the records hold for them (changed after they were recorded; outcome included_changed in delivery-index.json): {files}",
+        "r_outside": "{n} file(s) named in the records are not in this zip: they are recorded outside this project's folder (outcome outside_project in delivery-index.json).",
         "r_paths": "The pipeline's records and reports hold the absolute folder paths of the computer the design was made on; look before passing the zip on.",
     },
 }
@@ -160,7 +229,7 @@ td.k, td.PASS, td.FAIL, td.NOT_VERIFIED, td.UNRESOLVED, td.USER_INPUT_REQUIRED, 
 .chips div { display: flex; justify-content: space-between; border-bottom: 1px dotted #bbb; padding: 1pt 0; }
 figure { margin: 8pt 0; text-align: center; break-inside: avoid; } figure svg { max-width: 100%; height: auto; max-height: 225mm; border: 1px solid #ddd; background: #fff; }
 figcaption { font-size: 8.5pt; color: #444; } .page { break-before: page; } figure.board svg { max-height: 88mm; } .keep { break-inside: avoid; }
-.bound { break-before: page; }
+.bound { break-before: page; } .bound th { white-space: normal; } .bound th, .bound td { box-sizing: border-box; padding: 2pt 3pt; }
 .cover { min-height: 245mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
 .cover .kind { margin-top: 38mm; font-size: 12pt; letter-spacing: 3pt; color: #555; }
 .cover h1 { font-size: 30pt; line-height: 1.2; margin: 5mm 0 3mm; } .cover .sub { font-size: 14pt; color: #333; } .cover .rule { border-top: 3px solid #111; width: 42mm; margin: 9mm 0; }
@@ -237,7 +306,7 @@ def find_browser() -> str | None:
 def print_pdf(page: Path, pdf: Path, browser: str | None) -> str | None:
     """Print ``page`` to ``pdf`` with a headless browser; the reason as text when it could not."""
     if browser is None:
-        return "no Chromium-family browser found (set AI_EDA_BROWSER)"
+        return TEXT["en"]["no_browser"]
     pdf.unlink(missing_ok=True)
     profile = tempfile.mkdtemp(prefix=".eda-deliver-profile-", dir=str(pdf.parent))  # inside the project: this script writes nowhere else
     try:
@@ -676,16 +745,16 @@ def left_out(ir: dict) -> list[str]:
     return [str(x.get("key") or x.get("id") or x) if isinstance(x, dict) else str(x) for x in (ir.get("requirements") or {}).get("left_out") or []]
 
 
-def run_stopped(record: dict, stages: list[dict]) -> str | None:
+def run_stopped(record: dict, stages: list[dict], t: dict[str, str]) -> str | None:
     """One sentence when the run record says the pipeline did not reach its last stage (aborted, blocked, no release outcome); ``None`` for a finished run."""
     state = record.get("state") if isinstance(record.get("state"), dict) else {}
     last = stages[-1].get("stage") if stages else "-"
     if record.get("aborted"):
-        return f"aborted in stage {record.get('aborted_stage') or last} ({record.get('aborted')}); the stages after it were not run"
+        return t["s_aborted"].format(stage=record.get("aborted_stage") or last, why=record.get("aborted"))
     if state.get("blocked"):
-        return f"blocked at stage {last} on a required question; the stages after it were not run"
+        return t["s_blocked"].format(stage=last)
     if not any(s.get("stage") == "release" for s in stages):
-        return f"stopped after stage {last}; the stages after it were not run"
+        return t["s_short"].format(stage=last)
     return None
 
 
@@ -793,7 +862,7 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
     parts.append(f"<p>ERC: {stage_line('erc', 200)}</p>")
 
     parts.append(f'<h2 class="page" id="s4">{esc(title["h_sim"])}</h2>')
-    parts.append(f"<p>{esc(t['spice_stage'])}: {stage_line('spice', 300)}</p>")
+    parts.append(f"<p>{esc(t['spice_stage'])}: {stage_line('spice', 300)}</p>" + models_html(results.get("spice", {}), t))
     rows = []
     for e in expectations:
         r = results.get(f"spice.{e.get('id')}", {})
@@ -843,7 +912,11 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
     parts.append(f'<h2 class="page" id="s7">{esc(title["h_open"])}</h2>')
     parts.append(stop_line)
     if open_stages:
-        parts.append(table([t["stage"], t["status"], t["reason"]], [[key_cell(s.get("stage")), status_cell(s.get("status")), esc(one_line(s.get("message"), 170))] for s in open_stages]))
+        rows = []
+        for s in open_stages:
+            said = [esc(t.get(f"w_{s.get('stage')}", "")), f'<span class="small">{esc(one_line(s["message"], 100))}</span>' if s.get("message") else ""]
+            rows.append([key_cell(s.get("stage")), status_cell(s.get("status")), "<br>".join(text for text in said if text)])
+        parts.append(table([t["stage"], t["status"], t["reason"]], rows))
     elif not stopped:  # only a finished run with every recorded stage PASS / NOT_APPLICABLE may say so
         parts.append(f"<p>{esc(t['all_pass'])}</p>")
     counts: dict[str, int] = {}
@@ -851,6 +924,19 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
         counts[str(r.get("status"))] = counts.get(str(r.get("status")), 0) + 1
     parts.append(f'<p class="small">{esc(t["latest"])}: ' + esc(", ".join(f"{k} {v}" for k, v in sorted(counts.items()))) + f". {esc(t['see_detail'])}</p>")
     return page(f"{t['summary_title']}: {name}", lang, "".join(parts))
+
+
+def models_html(spice: dict, t: dict[str, str]) -> str:
+    """What the simulation's verdicts are about, as the pipeline recorded it: the conditions, the model cards with their notes, the parts left out."""
+    details = spice.get("details") or {}
+    conditions, text = details.get("conditions") or {}, ""
+    if conditions.get("corners") == "not simulated" and conditions.get("temperature_c") is not None:
+        text += f'<p class="d-note">{esc(t["calculated"].format(c=quantity({"value": conditions["temperature_c"]})))}</p>'
+    cards = [[key_cell(card.get("of")), esc(re.sub(r"^.*?\bmodel card sha256:[0-9a-f]+ (?:from )?", "", one_line(card.get("note"))))] for card in details.get("model_cards") or []]
+    if cards:
+        text += table([t["parts"], t["models"]], cards)
+    left = [str(part.get("ref")) for part in details.get("excluded") or [] if part.get("reason") != "mechanical mounting hole"]
+    return text + (f'<p class="small">{esc(t["excluded"].format(refs=", ".join(left)))}</p>' if left else "")
 
 
 def detail_html(project: Path, name: str, ir: dict, stages: list[dict], lang: str, pipeline: dict, stopped: str | None = None) -> tuple[str, int, list[str], list[str]]:
@@ -1007,7 +1093,12 @@ def changed_since_checks(project: Path, ir: dict, record: dict, t: dict[str, str
 
 def findings(project: Path, ir: dict, record: dict, t: dict[str, str]) -> str:
     """What the cover of both reports says before anything else: records that do not belong together, files changed after the checks."""
-    return " ".join(x for x in (pipeline_association(project, record)["message"], changed_since_checks(project, ir, record, t)) if x)
+    return " ".join(first_findings(project, ir, record, t))
+
+
+def first_findings(project: Path, ir: dict, record: dict, t: dict[str, str]) -> list[str]:
+    mismatch = pipeline_association(project, record)["outcome"] == "mismatch"
+    return [x for x in (t["mismatch"] if mismatch else "", changed_since_checks(project, ir, record, t)) if x]
 
 
 def pipeline_association(project: Path, pipeline: dict) -> dict:
@@ -1015,8 +1106,7 @@ def pipeline_association(project: Path, pipeline: dict) -> dict:
     actual = file_sha256(project / "ir.json")
     outcome = "not_recorded" if not recorded else "match" if hash_matches(str(recorded), actual) else "mismatch"
     return {"outcome": outcome, "recorded_sha256": recorded, "sha256": actual,
-            "message": "PIPELINE/IR HASH MISMATCH: pipeline.json's ir_file_sha256 does not match ir.json; its stage outcomes are not associated with these IR bytes."
-            if outcome == "mismatch" else ""}
+            "message": TEXT["en"]["mismatch"] if outcome == "mismatch" else ""}
 
 
 def record_references(value: object, location: str):
@@ -1070,7 +1160,8 @@ def exclusion_reason(relative: Path, name: str = "") -> str:
 def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, dict[str, Path]]:
     """Index paths relative to the ZIP extraction directory; keep every record occurrence."""
     project = project.resolve()
-    ir = load_json(project / "ir.json")
+    ir, pipeline = load_json(project / "ir.json"), load_json(project / "pipeline.json")
+    folders = project_folders(project, ir, pipeline)
     pending = []
     for i, result in enumerate((ir.get("validation") or {}).get("results") or []):
         if isinstance(result, dict):
@@ -1095,6 +1186,21 @@ def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, d
         for child in sorted(folder.iterdir()):
             pending.append((location, child.relative_to(project).as_posix(), None))
 
+    def below(path: Path | None) -> Path | None:
+        """``path`` when it lies in the project folder, by its name and by where a link leads, else ``None``."""
+        if path is None:
+            return None
+        path = Path(os.path.abspath(path))
+        try:
+            if path != project and project not in path.parents:
+                # the project folder spelled another way (a Windows 8.3 short name such as RUNNER~1, macOS /var for
+                # /private/var, a symlinked parent): judged by where the file really is, then named by that place
+                path = project / path.resolve().relative_to(project)
+            path.resolve().relative_to(project)
+        except ValueError:
+            return None
+        return path
+
     for location, reference, recorded in pending:
         row = {"record": location, "reference": reference, "recorded_sha256": recorded,
                "outcome": "excluded", "package_path": None}
@@ -1104,23 +1210,14 @@ def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, d
             continue
         # Do not reinterpret a foreign absolute path as a relative filename on POSIX.
         windows = PureWindowsPath(reference)
-        if windows.drive and (os.name != "nt" or not windows.is_absolute()):
+        foreign = windows.drive and (os.name != "nt" or not windows.is_absolute())
+        path = None if foreign else below(project / Path(reference.replace("\\", "/")))
+        if path is None and "\0" not in reference:  # the folder was copied, moved or taken to another system after the record was written
+            path = below(recorded_path(project, reference, folders))
+        if path is None:
             row["outcome"] = "outside_project"
             continue
-        path = Path(os.path.abspath(project / Path(reference.replace("\\", "/"))))
-        try:
-            try:
-                relative = path.relative_to(project)
-            except ValueError:
-                # the project folder spelled another way (a Windows 8.3 short name such as RUNNER~1, macOS /var for
-                # /private/var, a symlinked parent): judged by where the file really is, then named by that place
-                relative = path.resolve().relative_to(project)
-                path = project / relative
-            resolved = path.resolve()
-            resolved.relative_to(project)
-        except ValueError:
-            row["outcome"] = "outside_project"
-            continue
+        relative, resolved = path.relative_to(project), path.resolve()
         reason = exclusion_reason(relative, name) or exclusion_reason(resolved.relative_to(project), name)
         if reason:
             row["reason"] = reason
@@ -1175,8 +1272,6 @@ def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, d
     for row in rows:
         if row.get("kind") == "directory" and not any(p.startswith(row["package_path"] + "/") for p in selected):
             row.update(outcome="excluded", package_path=None, reason="directory has no included files")
-    pipeline = load_json(project / "pipeline.json")
-    folders = project_folders(project, ir, pipeline)
     file_sets = []
     for key, artifact in sorted(artifacts.items()) if isinstance(artifacts, dict) else ():
         if isinstance(artifact, dict) and artifact.get("files") and artifact.get("content_hash"):
@@ -1215,9 +1310,10 @@ def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], sum
     files += own_reports(project / OUT_DIR)  # the two reports this script wrote, not whatever else lies in deliverables/
     index, selected = delivery_index(project, name, files)
     t = TEXT[lang]
-    first = [x for x in (index["pipeline_ir_association"]["message"], changed_since_checks(project, load_json(project / "ir.json"), load_json(project / "pipeline.json"), t)) if x]
+    first = first_findings(project, load_json(project / "ir.json"), load_json(project / "pipeline.json"), t)
     notes = [n for n in notes if n not in first]
     rewritten = sorted({r["package_path"] for r in index["references"] if r["outcome"] == "included_changed"})
+    outside = {r["reference"] for r in index["references"] if r["outcome"] == "outside_project"}
     pdf = project / OUT_DIR / f"{summary_stem}.pdf"
     summary = f"{OUT_DIR}/{summary_stem}.{'pdf' if pdf.is_file() and pdf.stat().st_size > 0 else 'html'}"  # the file that is really in the zip
     readme = [
@@ -1227,7 +1323,8 @@ def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], sum
         t["r_stages"], *[f"  {str(s.get('stage')):<24} {s.get('status')}" for s in stages], *([f"  {t['stopped'].upper()}: {stopped}"] if stopped else []), "",
         t["r_not_pass"].format(summary=summary), *([""] + notes if notes else []), "",
         t["r_contents"].format(out=OUT_DIR),
-        *([t["r_rewritten"].format(n=len(rewritten), files=", ".join(p.split("/", 1)[1] for p in rewritten))] if rewritten else []), "",
+        *([t["r_rewritten"].format(n=len(rewritten), files=", ".join(p.split("/", 1)[1] for p in rewritten))] if rewritten else []),
+        *([t["r_outside"].format(n=len(outside))] if outside else []), "",
         t["r_paths"],
     ]
     generated = {f"{name}/README.txt": ("\n".join(readme) + "\n").encode("utf-8")}
@@ -1318,40 +1415,44 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{project}: no {name}.kicad_pcb yet - run the pipeline to the PCB stage first", file=sys.stderr)
         return 1
     t = TEXT[args.lang]
-    notes: list[str] = []
+    notes: list[tuple[bool, dict[str, str]]] = []
+
+    def note(key: str, warning: bool = False, **values: dict) -> None:
+        """A sentence in English for the console and in the report's language for the README; ``warning`` for one that opens both."""
+        notes.append((warning, {lang: TEXT[lang][key].format(**{k: v[lang] if isinstance(v, dict) else v for k, v in values.items()}) for lang in {"en", args.lang}}))
+
     out = project / OUT_DIR
     for folder in (out, out / "pictures"):  # a link would make this script delete and write files somewhere else
         if folder.exists() and folder.resolve() != project / folder.relative_to(project):
             print(f"{folder} is a link to {folder.resolve()}: this script writes only inside the project folder; nothing was written", file=sys.stderr)
             return 2
     try:
-        stopped = run_stopped(record, stages)
+        stopped = run_stopped(record, stages, t)
         capability = latest_results(ir).get("mfg.capability") or {}
         for stage in stages:  # the pipeline records this stage without a message; its one check says what is missing
             if stage.get("stage") == "manufacturability" and not stage.get("message") and capability.get("message"):
                 stage["message"] = f"mfg.capability: {capability['message']}"
-        association = pipeline_association(project, record)
-        if association["message"]:
-            notes.append(association["message"])
-        edited = changed_since_checks(project, ir, record, TEXT["en"])
-        if edited:
-            notes.append(edited)
+        if pipeline_association(project, record)["outcome"] == "mismatch":
+            note("mismatch", True)
+        edited = {lang: changed_since_checks(project, ir, record, TEXT[lang]) for lang in TEXT}
+        if edited["en"]:
+            notes.append((True, edited))
         if stopped:
-            notes.append(f"The run did not finish: {stopped}. Files of an earlier run may still be in the folder; they are not this run's.")
+            note("n_stopped", why={lang: run_stopped(record, stages, TEXT[lang]) for lang in TEXT})
         recorded_for = record.get("ir_file")
         if isinstance(recorded_for, str) and recorded_for and Path(recorded_for) != project / "ir.json":
-            notes.append(f"pipeline.json was recorded for another ir.json ({recorded_for}): the folder was copied or moved; run `ai-eda relocate` and `ai-eda run` to make the record this project's" + (" (after you kept a copy of the changed files: the run writes them again)." if edited else "."))
+            note("n_moved", path=recorded_for, keep={lang: TEXT[lang]["keep"] if edited["en"] else "" for lang in TEXT})
         out.mkdir(exist_ok=True)
         for stale in own_reports(out):  # a report of an earlier call (another language, an older run) is not this run's; other files stay
             stale.unlink()
         pictures = draw(project, name, out)
         if not pictures:
-            notes.append("No pictures were drawn: kicad-cli was not found (set KICAD_CLI) or its export failed; open the KiCad files instead.")
+            note("n_no_pictures")
         detail, bound, missing, older = detail_html(project, name, ir, stages, args.lang, record, stopped)
         if missing:
-            notes.append(f"Not bound into the detailed report (missing): {', '.join(missing)}; run " + ("`ai-eda stage-reports <ir.json>`" if args.lang == "ko" else "`ai-eda report <ir.json>`") + " first.")
+            note("n_missing", f=", ".join(missing), command="`ai-eda stage-reports <ir.json>`" if args.lang == "ko" else "`ai-eda report <ir.json>`")
         if older:
-            notes.append(f"Older than the last run and bound as they are: {', '.join(older)}; run `ai-eda stage-reports <ir.json>` / `ai-eda report <ir.json>` to rewrite them.")
+            note("n_older", f=", ".join(older))
         pages = {t["summary_stem"]: summary_html(project, name, ir, stages, pictures, args.lang, record, stopped), t["detail_stem"]: detail}
         browser = None if args.no_pdf else find_browser()
         for stem, text in pages.items():
@@ -1362,11 +1463,9 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             problem = print_pdf(target, out / f"{stem}.pdf", browser)
             if problem:
-                notes.append(f"{stem}.pdf was not written: {problem}. The .html file holds the same content.")
-        package = make_zip(project, name, stages, [n for n in notes if n != edited], t["summary_stem"], stopped, lang=args.lang)  # it finds the edited files itself, in that language
+                note("n_no_pdf", stem=stem, why={lang: TEXT[lang]["no_browser"] if browser is None else problem for lang in TEXT})
+        package = make_zip(project, name, stages, [said[args.lang] for warning, said in notes if not warning], t["summary_stem"], stopped, lang=args.lang)  # it finds what the warnings say itself
         large = large_zip_note(package)
-        if large:
-            notes.append(large)
     except ValueError as e:
         print(f"cannot package project: {e}", file=sys.stderr)
         return 2
@@ -1382,8 +1481,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"zip: {package}  ({package.stat().st_size // 1024} kB)")
     not_pass = [f"{s.get('stage')} {s.get('status')}" for s in stages if s.get("status") not in OK_STATUSES]
     print("stages that did not pass (copied from the pipeline): " + (", ".join(not_pass) or "none of the recorded ones"))
-    for note in notes:
-        print(("WARNING: " if note in (association["message"], edited) else "note: ") + note)
+    for warning, said in notes:
+        print(("WARNING: " if warning else "note: ") + said["en"])
+    if large:
+        print("note: " + large)
     return 0
 
 

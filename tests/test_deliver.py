@@ -315,8 +315,11 @@ class DeliverTest(unittest.TestCase):
                            "demo/reports/01_이론_보고서.html", "demo/deliverables/주요결과_보고서.html", "demo/deliverables/상세_보고서.html", "demo/ir.json"):
                 self.assertIn(wanted, names)
             self.assertIn("drc                      FAIL", readme)
-            for sentence in ("제작 승인이 아닙니다", "Excel", "KiCad 10으로 여십시오: demo.kicad_pro", "deliverables/주요결과_보고서.html의 마지막 절", "폴더 경로가 그대로"):  # in the reports' language too
+            for sentence in ("제작 승인이 아닙니다", "Excel", "KiCad 10으로 여십시오: demo.kicad_pro", "deliverables/주요결과_보고서.html의 마지막 절", "폴더 경로가 그대로", "기판 업체에는 gerber/ 폴더만", "Y값이 아래로 갈수록 커져", "나사 구멍입니다",
+                             "\n그림을 그리지 못했습니다. ", "\n상세 보고서에 묶지 못한 보고서(없음): 02_부품선정_보고서.html. 먼저 `ai-eda stage-reports <ir.json>` 명령을"):  # in the reports' language too
                 self.assertIn(sentence, readme)
+            self.assertNotRegex(readme, "No pictures were drawn|Not bound|Older than")
+            self.assertIn("\nnote: No pictures were drawn: ", done.stdout)
             self.assertNotRegex(readme, "[{}]")
 
     def test_a_value_of_the_design_file_is_not_called_the_users_choice(self) -> None:
@@ -340,7 +343,7 @@ class DeliverTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
                 readme = z.read("demo/README.txt").decode("utf-8")
-            for sentence in ("nothing here is a release approval", "bom.csv is UTF-8", "read deliverables/summary_report.html, its last section", "absolute folder paths"):
+            for sentence in ("nothing here is a release approval", "bom.csv is UTF-8", "read deliverables/summary_report.html, its last section", "absolute folder paths", "needs only the folder gerber/", "Y grows downwards", "screw holes, not parts"):
                 self.assertIn(sentence, readme)
             out = project / "deliverables"
             self.assertEqual(sorted(p.name for p in out.glob("*.html")), ["detailed_report.html", "summary_report.html"])  # the Korean pair of the first call is gone
@@ -384,11 +387,11 @@ class DeliverTest(unittest.TestCase):
 
     def test_a_run_that_stopped_is_said_on_the_cover_in_the_last_section_and_in_the_readme(self) -> None:
         cases = (
-            ({"state": {"outcomes": STAGES[:4]}, "aborted": "RuntimeError", "aborted_stage": "drc"}, "aborted in stage drc (RuntimeError)"),
-            ({"state": {"outcomes": STAGES[:2], "blocked": True}}, "blocked at stage schematic on a required question"),
-            ({"state": {"outcomes": STAGES[:4]}}, "stopped after stage pcb"),
+            ({"state": {"outcomes": STAGES[:4]}, "aborted": "RuntimeError", "aborted_stage": "drc"}, "aborted in stage drc (RuntimeError)", "drc 단계에서 중단되었습니다(RuntimeError)"),
+            ({"state": {"outcomes": STAGES[:2], "blocked": True}}, "blocked at stage schematic on a required question", "schematic 단계에서 꼭 필요한 질문에 답이 없어 멈췄습니다"),
+            ({"state": {"outcomes": STAGES[:4]}}, "stopped after stage pcb", "pcb 단계까지만 실행되었습니다"),
         )
-        for record, sentence in cases:
+        for record, sentence, korean in cases:
             with tempfile.TemporaryDirectory() as tmp:
                 project = make_project(Path(tmp))
                 (project / "pipeline.json").write_text(json.dumps(record), encoding="utf-8")
@@ -400,6 +403,14 @@ class DeliverTest(unittest.TestCase):
                 with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
                     self.assertIn(f"THE RUN DID NOT FINISH: {sentence}", z.read("demo/README.txt").decode("utf-8"))
                 self.assertIn("note: The run did not finish", done.stdout)
+                done = run(str(project), "--no-pdf")
+                self.assertIn(f"note: The run did not finish: {sentence}", done.stdout)  # the console stays English, the reports and the README are the user's
+                summary = (project / "deliverables" / "주요결과_보고서.html").read_text(encoding="utf-8")
+                self.assertGreaterEqual(summary.count(f"실행이 끝까지 가지 않았습니다</b>: {korean}"), 3, korean)
+                with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
+                    readme = z.read("demo/README.txt").decode("utf-8")
+                self.assertIn(f"\n실행이 끝까지 가지 않았습니다: {korean}", readme)
+                self.assertNotIn("not run", summary + readme)
 
     def test_pictures_of_an_earlier_call_do_not_ship_when_none_can_be_drawn(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -478,11 +489,55 @@ class DeliverTest(unittest.TestCase):
             (project / "pipeline.json").write_text(json.dumps({"state": {"outcomes": empty}}), encoding="utf-8")
             done = run(str(project), "--no-pdf")
             self.assertEqual(done.returncode, 0, done.stderr)
-            for report in ("주요결과_보고서.html", "상세_보고서.html"):
-                text = (project / "deliverables" / report).read_text(encoding="utf-8")
-                self.assertIn('<td class="k">manufacturability</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td>mfg.capability: 6 not proven: min_track_width_mm</td>', text)
-                self.assertIn('<td class="k">repair</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td></td>', text)  # nothing is made up for another stage
+            summary, detail = ((project / "deliverables" / report).read_text(encoding="utf-8") for report in ("주요결과_보고서.html", "상세_보고서.html"))
+            self.assertIn('<td class="k">manufacturability</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td>mfg.capability: 6 not proven: min_track_width_mm</td>', detail)
+            self.assertIn('<td class="k">repair</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td></td>', detail)  # nothing is made up for another stage
+            ko = deliver.TEXT["ko"]
+            self.assertIn(f'<td class="k">manufacturability</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td>{ko["w_manufacturability"]}<br><span class="small">mfg.capability: 6 not proven: min_track_width_mm</span></td>', summary)
+            self.assertIn(f'<td class="k">repair</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td>{ko["w_repair"]}</td>', summary)
             self.assertEqual(json.loads((project / "pipeline.json").read_text(encoding="utf-8"))["state"]["outcomes"][-2]["message"], "")  # the record itself stays
+
+    def test_every_text_is_there_in_both_languages(self) -> None:
+        ko, en = deliver.TEXT["ko"], deliver.TEXT["en"]
+        self.assertEqual(set(ko), set(en))
+        for key in ko:
+            with self.subTest(key):
+                self.assertEqual(*(sorted(set(re.findall(r"{(\w+)}", text[key]))) for text in (ko, en)))
+                if key.startswith(("w_", "n_", "s_", "r_")) and key != "r_title":  # a sentence, not a stage's or a file's name
+                    self.assertRegex(ko[key], "[가-힣]")
+                    self.assertNotRegex(en[key], "[가-힣]")
+
+    def test_the_last_section_says_in_plain_words_what_a_stage_means(self) -> None:
+        """The README sends the user there before ordering; the pipeline's own messages are English and written for its developers."""
+        stages = [{"stage": "component_selection", "status": "NOT_VERIFIED", "message": "existence checked for 6 component(s): <none>"}, {"stage": "erc", "status": "PASS", "message": "0"},
+                  {"stage": "a_new_stage", "status": "NOT_VERIFIED", "message": "said"}]
+        for lang, words in (("ko", "품번, 핀 배치, 정격을 데이터시트와 대조하십시오."), ("en", "compare part numbers, pins and ratings with the datasheets.")):
+            with tempfile.TemporaryDirectory() as tmp:
+                last = deliver.summary_html(make_project(Path(tmp)), "demo", IR, stages, {}, lang, {}).split('id="s7"', 1)[1]
+            self.assertIn(words + '<br><span class="small">existence checked for 6 component(s): &lt;none&gt;</span></td>', last)
+            self.assertIn('<td class="k">a_new_stage</td><td class="NOT_VERIFIED">NOT_VERIFIED</td><td><span class="small">said</span></td>', last)
+            self.assertNotIn(deliver.esc(deliver.TEXT[lang]["w_erc"]), last)
+
+    def test_the_simulation_section_says_what_its_verdicts_are_about(self) -> None:
+        """A PASS of a model the agent wrote is no property of the part; the PDF is read without the chat that says so."""
+        note = "design file sha256:" + "0" * 64 + "; model card sha256:" + "a" * 64 + " from generic <LED> card written for this design; not a part's model"
+        spice = {"check_id": "spice", "status": "PASS", "details": {
+            "conditions": {"corners": "not simulated", "temperature_c": 27.0}, "model_cards": [{"of": "D1", "note": note}, {"of": "Q1", "note": "the maker's own card"}, {"of": "Q2", "note": note.partition(" from ")[0] + " (the file names no source)"}],
+            "excluded": [{"ref": "H1", "reason": "mechanical mounting hole"}, {"ref": "J1", "reason": "connector"}, {"ref": "U1", "reason": "MCU"}]}}
+        for lang, words in (("ko", ("실제 부품을 재어 본 것이 아닙니다", "온도는 27 °C 하나입니다", "계산에 넣지 않은 부품: J1, U1.")),
+                            ("en", ("not about measurements of real parts", "the temperature is 27 °C alone", "Parts left out of the calculation: J1, U1."))):
+            t = deliver.TEXT[lang]
+            html = deliver.models_html(spice, t)
+            for text in (*words, "<td>generic &lt;LED&gt; card written for this design; not a part&#x27;s model</td>", "<td>the maker&#x27;s own card</td>", "<td>(the file names no source)</td>", f"<th>{t['models']}</th>"):
+                self.assertIn(text, html)
+            ir = {**IR, "validation": {"results": [*IR["validation"]["results"], spice]}}
+            with tempfile.TemporaryDirectory() as tmp:
+                summary = deliver.summary_html(make_project(Path(tmp)), "demo", ir, STAGES, {}, lang, {})
+            self.assertLess(summary.index('id="s4"'), summary.index(html))
+            self.assertLess(summary.index(html), summary.index(f"<th>{t['measured']}</th>"))  # before the values
+            self.assertEqual(deliver.models_html({}, t), "")  # no record: nothing is said
+            for conditions in ({"corners": "worst case", "temperature_c": 27.0}, {"corners": "not simulated"}):
+                self.assertEqual(deliver.models_html({"details": {"conditions": conditions}}, t), "")  # nor what the record does not say
 
     def test_what_makes_a_zip_too_large_to_mail_is_said(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -700,6 +755,7 @@ class RecordedFilesTest(unittest.TestCase):
         for text in (out, readme, *reports):
             self.assertNotIn("CHANGED", text)
             self.assertNotIn("differ from the hash", text)
+            self.assertNotIn("named in the records are not in this zip", text)
         self.assertEqual([s["outcome"] for s in index["file_sets"]], ["match", "match"])
         self.assertFalse([r for r in index["references"] if r["outcome"] == "included_changed"])
         self.assertEqual(sum(1 for r in index["references"] if r.get("superseded_record")), 1)
@@ -766,6 +822,29 @@ class RecordedFilesTest(unittest.TestCase):
             self.assertNotIn("CHANGED", self.deliver(copy)[0])
             (copy / "demo.kicad_pcb").write_text("the copy changes", encoding="utf-8")
             self.assertIn("CHANGED AFTER THE CHECKS: demo.kicad_pcb", self.deliver(copy)[0])
+
+    def test_a_copied_project_is_packaged_whole(self) -> None:
+        """The records name every file by the folder it was made in; the README says that the simulation's files are in the zip."""
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self.project(tmp)
+            ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+            raw, gone, link = project / "spice" / "tran" / "demo.tran.raw", project / "spice" / "gone.raw", str(project) + "/../secret.txt"
+            ir["validation"]["results"].append({"check_id": "spice", "status": "PASS", "evidence": [{"path": str(raw), "content_hash": sha(raw.read_bytes())}, {"path": str(gone)}, {"path": link}, {"path": "/etc/hostname"}, {"path": "/a\0b/c.raw"}]})
+            (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+            (Path(tmp) / "secret.txt").write_text("not of the project", encoding="utf-8")
+            copy = Path(tmp) / "copy"
+            shutil.copytree(project, copy)
+            for remove in (False, True):  # copied, and moved: the old folder is no longer there
+                with self.subTest(moved=remove):
+                    if remove:
+                        shutil.rmtree(project)
+                    _, _, readme, index, names = self.deliver(copy)
+                    self.assertIn("demo/spice/tran/demo.tran.raw", names)
+                    self.assertFalse([n for n in names if "secret" in n])
+                    self.assertEqual({r["reference"]: r["outcome"] for r in index["references"] if r["reference"] in (str(raw), str(gone), link, "/etc/hostname", "/a\0b/c.raw")},
+                                     {str(raw): "included", str(gone): "missing", **dict.fromkeys((link, "/etc/hostname", "/a\0b/c.raw"), "outside_project")})
+                    self.assertIn("\n3 file(s) named in the records are not in this zip: they are recorded outside this project's folder", readme)
+            self.assertIn("\n기록에 적힌 파일 3개는 이 프로젝트 폴더 밖의 파일로 기록되어 있어 이 zip에 없습니다", self.deliver(copy, "ko")[2])
 
     def recorded_in(self, project: Path, folder: str, *, ran_in: str = "", workdir: str = "") -> None:
         """Rewrite the records as if ``folder`` (spelled as its system spells it) had been the project folder."""
@@ -1018,6 +1097,9 @@ class CopiedValuesTest(unittest.TestCase):
             (project / "pipeline.json").write_text(json.dumps({"ir_file": str(Path(tmp) / "elsewhere" / "ir.json"), "state": {"outcomes": STAGES}}), encoding="utf-8")
             done = run(str(project), "--no-pdf")
             self.assertIn("pipeline.json was recorded for another ir.json", done.stdout)
+            with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
+                readme = z.read("demo/README.txt").decode("utf-8")
+            self.assertRegex(readme, r"\npipeline\.json은 다른 ir\.json\(.*elsewhere.*\)에 대한 기록입니다\. .* 이 프로젝트의 기록이 됩니다\.\n")
             (project / "demo_deliverables.zip").unlink()
             (project / "demo_deliverables.zip").mkdir()  # nothing can be written in its place
             done = run(str(project), "--no-pdf")
