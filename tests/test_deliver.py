@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import importlib.util
+import io
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -50,7 +53,7 @@ IR = {
     ],
     "validation": {"results": [
         {"check_id": "spice.v_out", "status": "FAIL", "message": "old run", "details": {"measured": 4.0}},
-        {"check_id": "spice.v_out", "status": "PASS", "message": "v(VOUT) = 5 V, nominal 5 V", "details": {"measured": 5.0}},
+        {"check_id": "spice.v_out", "status": "PASS", "message": "v(VOUT) = 4.98 V, nominal 5 V", "details": {"measured": 4.98}},
     ]},
     "pcb": {"layers": [{"name": "F.Cu"}, {"name": "B.Cu"}], "placements": [1, 2], "vias": [{"net": "VOUT"}],
             "tracks": [{"net": "VOUT", "layer": "F.Cu", "start": [0, 0], "end": [3, 4]}, {"net": "VOUT", "layer": "B.Cu", "start": [3, 4], "end": [3, 10]}]},
@@ -90,7 +93,7 @@ def make_project(folder: Path, *, board: bool = True) -> Path:
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
     # a kicad-cli that cannot be started: the pictures are left out, and the script must say so instead of failing
-    env = {**os.environ, "KICAD_CLI": str(ROOT / "no-such-kicad-cli"), "PYTHONUTF8": "1"}
+    env = {**os.environ, "KICAD_CLI": str(ROOT / "no-such-kicad-cli"), "PYTHONUTF8": "1", "TZ": "KST-9"}
     return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8", env=env)
 
 
@@ -231,7 +234,7 @@ class DeliverTest(unittest.TestCase):
                 finding = "PIPELINE/IR HASH MISMATCH"
                 summary = (project / "deliverables" / (deliver.TEXT[lang]["summary_stem"] + ".html")).read_text(encoding="utf-8")
                 self.assertLess(summary.index(finding), summary.index('class="contents"'))
-                self.assertIn(finding, done.stdout)
+                self.assertIn("\nWARNING: " + finding, done.stdout)  # the agent passes every WARNING line on
                 with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
                     index = json.loads(z.read("demo/delivery-index.json"))
                     self.assertIn(finding, z.read("demo/README.txt").decode("utf-8"))
@@ -291,7 +294,7 @@ class DeliverTest(unittest.TestCase):
             self.assertIn("해석 op는 동작점(한 점) 해석이라 파형이 없습니다", summary)
             self.assertIn("해석 ac: 읽을 수 있는 결과 파일 spice/ac/demo.ac.raw이(가) 없어", summary)
             # nets: 5 mm + 6 mm of track on two layers and one via; a two-pin net without a segment is counted, not hidden
-            self.assertIn('<td class="k">VOUT</td><td>signal</td><td>Default</td><td>R1.2, R2.1</td><td class="k">2</td><td class="k">11.00</td><td class="k">1</td><td>B.Cu, F.Cu</td>', summary)
+            self.assertIn('<td class="k">VOUT</td><td class="k">signal</td><td class="k">Default</td><td>R1.2, R2.1</td><td class="k">2</td><td class="k">11.00</td><td class="k">1</td><td>B.Cu, F.Cu</td>', summary)
             self.assertIn("넷 2개: 배선된 넷 1개, 핀이 둘 이상인데 배선 조각이 없는 넷 1개", summary)
             # a cover, a contents page, then the numbered sections
             self.assertLess(summary.index('class="cover"'), summary.index('class="contents"'))
@@ -500,8 +503,70 @@ class WaveformTest(unittest.TestCase):
         html = self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", "v(out)"], [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]]))
         self.assertIn("Time (s)", html)
 
+    def test_currents_are_not_drawn_on_the_axis_of_the_voltages(self) -> None:
+        raw = raw_text("Transient Analysis", ["time", "v(sw)", "i(vcoil)"], [[0.0, 12.0, 0.0], [0.5, 0.2, 0.05], [1.0, 0.1, 0.07]])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "spice" / "onoff"
+            folder.mkdir(parents=True)
+            (folder / "demo.tran.raw").write_text(raw, encoding="utf-8")
+            expectations = [{"id": n, "analysis_id": "onoff", "vector": n} for n in ("v(SW)", "i(COIL)")]
+            html = deliver.waveforms_html(Path(tmp), "demo", {"simulation": {"analyses": [{"id": "onoff", "kind": "tran"}], "expectations": expectations}}, deliver.TEXT["en"])
+        volts, amperes = html.split("<svg")[1:]
+        self.assertIn("onoff (V)", volts)
+        self.assertIn(">v(sw)<", volts)
+        self.assertNotIn("i(vcoil)", volts)
+        self.assertIn("onoff (A)", amperes)
+        self.assertIn(">0.0735<", amperes)  # the axis ends 5 % above 0.07 A, not above 12 V
+
+    def test_a_short_peak_of_a_long_run_stays_in_the_picture(self) -> None:
+        rows = [[i * 1e-6, 0.0, 1.0] for i in range(5000)]
+        rows[2503][1], rows[3777][2] = 9.0, -9.0
+        points = deliver.drawn_points(rows, [1, 2], 5)
+        self.assertLessEqual({0, 2503, 3777, 4999}, set(points))
+        self.assertEqual(points, sorted(points))
+        self.assertLess(len(points), 1100)
+        html = self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", "v(out)"], [r[:2] for r in rows]))
+        self.assertIn(">9.45<", html)  # the axis still reaches the peak
+        self.assertIn("of every 5 points", html)
+
     def test_a_logarithmic_axis_without_positive_points_is_drawn_linear(self) -> None:
         self.assertIn("<polyline", deliver.waveform_svg("t", "x", [-1.0, 0.0], [("a", [1.0, 2.0])], True))
+
+    def test_only_the_analyses_the_pipeline_drew_in_full_are_left_to_its_figures(self) -> None:
+        raw = raw_text("Transient Analysis", ["time", "v(out)"], [[0.0, 0.0], [1.0, 1.0]])
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp))
+            ir = json.loads(json.dumps(IR))
+            ir["simulation"] = {"analyses": [{"id": n, "kind": "tran"} for n in ("st", "step", "step_2", "long")], "expectations": []}
+            for ident in ("st", "step", "step_2", "long"):
+                (project / "spice" / ident).mkdir()
+                (project / "spice" / ident / "demo.tran.raw").write_text(raw, encoding="utf-8")
+            figure = "<figure><svg><title>시뮬레이션 파형 — 해석 {}</title></svg><figcaption>{}</figcaption></figure>"
+            (project / "reports" / "04_최종_보고서.html").write_text("<title>x</title>" + figure.format("step (1/2)", "앞 절반; 12점") + figure.format("step (2/2)", "뒤 절반; 12점")
+                                                                 + figure.format("long", "긴 해석; 5000점 중 균등 간격으로 최대 2000점만 그림"), encoding="utf-8")
+            html = deliver.summary_html(project, "demo", ir, STAGES, {}, "ko", {})
+        self.assertIn("앞 절반; 12점", html)
+        self.assertIn("뒤 절반; 12점", html)
+        self.assertNotIn("긴 해석", html)  # evenly spaced points of a long run: drawn here instead, with its peaks
+        drawn = re.findall(r"<title>시뮬레이션 파형 — (\S+) \(V\)</title>", html)
+        self.assertEqual(drawn, ["st", "step_2", "long"])  # "st" and "step_2" are other analyses than the "step" the pipeline drew
+
+    def test_the_waveform_of_an_earlier_run_is_called_that(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp))
+            of_run = [{"path": str(raw), "content_hash": sha(raw.read_bytes())} for raw in (project / "spice").rglob("*.raw")]
+            for evidence, said in ((of_run, False), ([], True)):  # the last run simulated nothing: the files are an older run's
+                ir = {**IR, "validation": {"results": [{"check_id": "spice", "status": "NOT_VERIFIED", "evidence": evidence}]}}
+                html = deliver.waveforms_html(project, "demo", ir, deliver.TEXT["en"])
+                for ident in ("tran", "op"):
+                    self.assertEqual(f"Analysis {ident}: the result file spice/{ident}/demo.{ident}.raw is not of the last run" in html, said)
+
+    def test_the_caption_says_how_many_vectors_are_drawn(self) -> None:
+        names = [f"v(n{i})" for i in range(9)]
+        html = self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", *names], [[0.0] * 10, [1.0] * 10]), vector="v(OTHER)")
+        self.assertEqual(html.count("<polyline"), 6)
+        self.assertIn("6 of 9 vectors are drawn.", html)
+        self.assertNotIn("vectors are drawn", self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", *names], [[0.0] * 10, [1.0] * 10]), vector="v(N3)"))
 
     def test_a_missing_result_file_is_named_without_guessing_why(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -527,6 +592,7 @@ class WaveformTest(unittest.TestCase):
         self.assertAlmostEqual(deliver.track_length({"start": [1, 0], "mid": [r, r], "end": [0, 1]}), math.pi / 2)
         self.assertAlmostEqual(deliver.track_length({"start": [1, 0], "mid": [-r, -r], "end": [0, 1]}), 3 * math.pi / 2)
         self.assertAlmostEqual(deliver.track_length({"start": [1, 0], "mid": [0, 1], "end": [r, -r]}), 7 * math.pi / 4)
+        self.assertAlmostEqual(deliver.track_length({"start": [r, -r], "mid": [0, 1], "end": [1, 0]}), 7 * math.pi / 4)
         self.assertAlmostEqual(deliver.track_length({"start": [0, 0], "mid": [1, 0], "end": [2, 0]}), 2.0)
         self.assertAlmostEqual(deliver.track_length({"start": [0, 0], "end": [3, 4]}), 5.0)
         length = deliver.copper({"pcb": {"tracks": [{"net": "A", "start": [1, 0], "mid": [r, r], "end": [0, 1]}, {"net": "A", "start": [0, 1], "end": [0, 3]}]}})[1]
@@ -543,16 +609,21 @@ class RecordedFilesTest(unittest.TestCase):
             for path in sorted(project.rglob("demo*")):
                 path.rename(path.with_name(path.name.replace("demo", name, 1)))
             ir["project"]["id"] = name
-        gerbers = [project / "gerber" / f"{name}-F_Cu.gbr", project / "gerber" / f"{name}.drl"]
-        for path in gerbers:
-            path.write_text(path.name, encoding="utf-8")
-        whole = hashlib.sha256()
-        for path in sorted(gerbers, key=lambda p: p.name):  # ai_eda.ir.project.hash_file_set
-            whole.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+        gerbers = [project / "gerber" / f"{name}-{layer}.gbr" for layer in ("B_Cu", "Edge_Cuts", "F_Cu")]
+        drill = [project / "gerber" / f"{name}{pair}.drl" for pair in ("", "-front-in1")]
+
+        def set_hash(paths: list) -> str:  # ai_eda.ir.project.hash_file_set
+            whole = hashlib.sha256()
+            for path in sorted(paths, key=lambda p: p.name):
+                path.write_text(path.name, encoding="utf-8")
+                whole.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+            return "sha256:" + whole.hexdigest()
+
+        single = {"spice_netlist": f"{name}.cir", "kicad_sch": f"{name}.kicad_sch", "kicad_pro": f"{name}.kicad_pro", "kicad_pcb": f"{name}.kicad_pcb", "bom": "bom.csv", "cpl": "cpl.csv"}
         ir["artifacts"] = {
-            "kicad_pcb": {"kind": "kicad_pcb", "path": str(project / f"{name}.kicad_pcb"), "content_hash": sha((project / f"{name}.kicad_pcb").read_bytes()), "files": []},
-            "bom": {"kind": "bom", "path": str(project / "bom.csv"), "content_hash": sha((project / "bom.csv").read_bytes()), "files": []},
-            "gerber": {"kind": "gerber", "path": str(gerbers[0]), "content_hash": "sha256:" + whole.hexdigest(), "files": [str(p) for p in gerbers]},
+            **{kind: {"kind": kind, "path": str(project / file), "content_hash": sha((project / file).read_bytes()), "files": []} for kind, file in single.items()},
+            "gerber": {"kind": "gerber", "path": str(gerbers[0]), "content_hash": set_hash(gerbers), "files": [str(p) for p in gerbers]},
+            "drill": {"kind": "drill", "path": str(drill[0]), "content_hash": set_hash(drill), "files": [str(p) for p in drill]},
         }
         # the log keeps the first run's record of a file the second run wrote again
         ir["validation"]["results"] += [{"check_id": "spice.v_out", "status": "PASS", "details": {"measured": 5.0}, "evidence": [{"path": str(project / f"{name}.cir"), "content_hash": h}]}
@@ -576,7 +647,7 @@ class RecordedFilesTest(unittest.TestCase):
         for text in (out, readme, *reports):
             self.assertNotIn("CHANGED", text)
             self.assertNotIn("differ from the hash", text)
-        self.assertEqual([s["outcome"] for s in index["file_sets"]], ["match"])
+        self.assertEqual([s["outcome"] for s in index["file_sets"]], ["match", "match"])
         self.assertFalse([r for r in index["references"] if r["outcome"] == "included_changed"])
         self.assertEqual(sum(1 for r in index["references"] if r.get("superseded_record")), 1)
 
@@ -591,22 +662,45 @@ class RecordedFilesTest(unittest.TestCase):
             self.assertLess(html.index("FILES CHANGED AFTER THE CHECKS: demo.kicad_pcb."), html.index('<section class="contents">'))
         for html in korean:
             self.assertIn("검사한 뒤에 바뀐 파일이 있습니다: demo.kicad_pcb.", html)
+        for html, times in zip(reports, (3, 1)):  # the summary says it on the cover, at a glance and beside the PCB
+            self.assertEqual(html.count("the files as they are now were not checked. `ai-eda run` writes these files again from ir.json"), times)
+        for html, times in zip(korean, (3, 1)):
+            self.assertEqual(html.count("지금 들어 있는 파일은 검사되지 않았습니다. `ai-eda run`은 이 파일들을 ir.json에서 다시 만들어"), times)
         self.assertLess(readme.index("FILES CHANGED AFTER THE CHECKS"), readme.index("Stage results"))
         self.assertEqual(readme.count("FILES CHANGED AFTER THE CHECKS"), 1)
         self.assertIn("demo/demo.kicad_pcb", names)
         self.assertIn("included_changed", {r["outcome"] for r in index["references"]})
 
+    def test_every_file_the_checks_read_is_watched(self) -> None:
+        for file in ("demo.cir", "demo.kicad_sch", "demo.kicad_pro", "demo.kicad_pcb", "bom.csv", "cpl.csv", "gerber/demo.drl"):
+            with self.subTest(file), tempfile.TemporaryDirectory() as tmp:
+                project = self.project(tmp)
+                with open(project / file, "ab") as f:
+                    f.write(b"\n")
+                self.assertRegex(self.deliver(project)[0], f"FILES CHANGED AFTER THE CHECKS: {file}[.,]")
+
     def test_a_changed_and_a_missing_gerber(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = self.project(tmp)
             (project / "gerber" / "demo.drl").write_text("other holes", encoding="utf-8")
+            (project / "gerber" / "demo-F_Cu.gbr").write_text("other copper", encoding="utf-8")
             out, _, _, index, _ = self.deliver(project)
-            self.assertIn("FILES CHANGED AFTER THE CHECKS: gerber/demo-F_Cu.gbr, gerber/demo.drl.", out)
-            self.assertEqual(index["file_sets"][0]["outcome"], "changed")
+            self.assertIn("FILES CHANGED AFTER THE CHECKS: gerber/demo.drl, gerber/demo-front-in1.drl; gerber/ (gerber, 3).", out)
+            self.assertEqual([s["outcome"] for s in index["file_sets"]], ["changed", "changed"])
             (project / "gerber" / "demo.drl").unlink()
             out, _, _, index, _ = self.deliver(project)
             self.assertIn("gerber/demo.drl (missing)", out)
             self.assertEqual(index["file_sets"][0]["outcome"], "missing")
+
+    def test_a_file_put_beside_the_gerbers_is_said(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self.project(tmp)
+            (project / "gerber" / ".DS_Store").write_text("not packaged, not said", encoding="utf-8")
+            self.assertNotIn("CHANGED", self.deliver(project)[0])
+            (project / "gerber" / "demo-F_Cu.gtl").write_text("a second top layer", encoding="utf-8")
+            out, _, _, _, names = self.deliver(project)
+            self.assertIn("FILES CHANGED AFTER THE CHECKS: gerber/demo-F_Cu.gtl (not a file of the checked run).", out)
+            self.assertIn("demo/gerber/demo-F_Cu.gtl", names)
 
     def test_a_copied_project_is_compared_with_its_own_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -618,12 +712,63 @@ class RecordedFilesTest(unittest.TestCase):
             (copy / "demo.kicad_pcb").write_text("the copy changes", encoding="utf-8")
             self.assertIn("CHANGED AFTER THE CHECKS: demo.kicad_pcb", self.deliver(copy)[0])
 
+    def recorded_in(self, project: Path, folder: str, *, ran_in: str = "", workdir: str = "") -> None:
+        """Rewrite the records as if ``folder`` (spelled as its system spells it) had been the project folder."""
+        separator = "\\" if ":" in folder else "/"
+        ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+        ir["project"]["workdir"] = workdir or folder
+        for artifact in ir["artifacts"].values():
+            spelled = [separator.join([folder, *Path(f).relative_to(project).parts]) for f in (artifact["path"], *artifact["files"])]
+            artifact.update(path=spelled[0], files=spelled[1:])
+        (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+        (project / "pipeline.json").write_text(json.dumps({"ir_file": separator.join([ran_in or folder, "ir.json"]), "state": {"outcomes": STAGES}}), encoding="utf-8")
+
+    def test_a_project_recorded_elsewhere_is_compared_with_the_files_here(self) -> None:
+        # made on another system; relocated and then copied again; and records that name a folder nobody knows
+        for case, folder, known in (("windows", {"folder": "C:\\Users\\me\\demo"}, True), ("posix", {"folder": "/home/me/demo"}, True),
+                                    ("relocated", {"folder": "/home/me/second", "ran_in": "/home/me/first"}, True), ("unknown", {"folder": "/a", "ran_in": "/b", "workdir": "/c"}, False)):
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                project = self.project(tmp)
+                self.recorded_in(project, **folder)
+                out, reports, readme, index, _ = self.deliver(project)
+                self.assertNotIn("CHANGED", out)
+                self.assertEqual({s["outcome"] for s in index["file_sets"]}, {"match" if known else "not_compared"})
+                for text in (out, readme, *reports):
+                    self.assertEqual("NOT COMPARED WITH THE CHECKED FILES (recorded in another folder than this one): bom, cpl," in text, not known)
+                (project / "demo.kicad_pcb").write_text("edited by hand", encoding="utf-8")
+                self.assertEqual("FILES CHANGED AFTER THE CHECKS: demo.kicad_pcb." in self.deliver(project)[0], known)
+
+    def test_a_recorded_path_is_read_below_the_folder_it_was_written_in(self) -> None:
+        up = Path(tempfile.gettempdir()).resolve() / "up"
+        for project, was, reference, found in (
+            (up, up / "hp", up / "hp" / "gerber" / "a.gbr", "gerber/a.gbr"),  # the contents moved one folder up
+            (up / "copy", up, up / "a.gbr", "a.gbr"),  # a copy inside its original
+            (up / "gerber", up, up / "gerber" / "a.gbr", "gerber/a.gbr"),  # the same, in a folder with the name of one of its own
+            (up, up / "hp", up.parent / "other" / "a.gbr", None),
+        ):
+            folders = deliver.project_folders(project, {"project": {"workdir": str(was)}}, {"ir_file": str(was / "ir.json")})
+            self.assertEqual(deliver.recorded_path(project, str(reference), folders), found and project / found)
+
+    def test_a_folder_that_was_recorded_under_another_of_its_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            (home / "disk" / "demo" / "gerber").mkdir(parents=True)
+            try:
+                (home / "link").symlink_to(home / "disk", target_is_directory=True)
+            except OSError as e:
+                self.skipTest(f"symlinks not available: {e}")
+            linked, real, copy = home / "link" / "demo", home / "disk" / "demo", home / "copy"
+            for was, wrote in ((linked, real), (real, linked)):
+                folders = deliver.project_folders(copy, {"project": {"workdir": str(was)}}, {})
+                self.assertEqual(deliver.recorded_path(copy, str(wrote / "gerber" / "a.gbr"), folders), copy / "gerber" / "a.gbr")
+
     def test_a_project_called_private_is_packaged_whole(self) -> None:
         for name in ("private", "secrets.v2"):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 names = self.deliver(self.project(tmp, name=name))[4]
                 for suffix in (".kicad_pcb", ".kicad_sch", ".kicad_pro", ".cir"):
                     self.assertIn(f"{name}/{name}{suffix}", names)
+                self.assertIn(f"{name}/gerber/{name}-F_Cu.gbr", names)
 
     def test_reports_of_this_run_are_not_called_old(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -635,8 +780,44 @@ class RecordedFilesTest(unittest.TestCase):
             os.utime(project / "pipeline.json", (started + 20, started + 20))
             os.utime(report, (started + 10, started + 10))
             self.assertNotIn("Older than the last run", self.deliver(project)[0])
+            for stem in ("03_회로_보고서", "04_최종_보고서"):
+                os.utime(project / "reports" / f"{stem}.html", (started + 10, started + 10))
+            self.assertNotIn("오래된 보고서", self.deliver(project, "ko")[1][0])
+            os.utime(project / "reports" / "04_최종_보고서.html", (started - 10, started - 10))
+            self.assertIn("오래된 보고서(다시 만들지 않음): 04_최종_보고서.html", self.deliver(project, "ko")[1][0])
             os.utime(report, (started - 10, started - 10))
             self.assertIn("Older than the last run", self.deliver(project)[0])
+
+    def test_a_zip_unpacked_in_another_time_zone_keeps_its_order_of_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "pipeline.json"
+            start = datetime.datetime(2026, 12, 21, 13, 46, 31, tzinfo=datetime.timezone.utc)
+            record.write_text(json.dumps({"state": {"outcomes": [{"at": (start + datetime.timedelta(seconds=s)).isoformat()} for s in (0, 9, 40)]}}), encoding="utf-8")
+            for shift in (0, 9 * 3600, -8 * 3600, 5.75 * 3600):  # Seoul, Los Angeles, Kathmandu from UTC
+                for lag in (-1.9, 0.2, 300):  # a zip keeps even seconds; printing PDFs takes time
+                    os.utime(record, (start.timestamp() + 40 + shift + lag,) * 2)
+                    self.assertAlmostEqual(deliver.run_started(record), start.timestamp() + shift, places=3)
+
+    def test_a_file_that_cannot_be_read_is_one_line(self) -> None:
+        for error, words in ((PermissionError(13, "Permission denied", "cpl.csv"), "cpl.csv: permission denied"), (OSError(5, "Input/output error", "cpl.csv"), "cpl.csv: Input/output error")):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(deliver, "file_sha256", side_effect=error), contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(deliver.main([str(self.project(tmp)), "--no-pdf"]), 2)
+            self.assertIn(words, said.getvalue())
+
+    def test_a_bom_saved_by_another_program_is_read_or_said_to_be_unreadable(self) -> None:
+        table = "Reference,Value,Manufacturer,MPN\r\nR1,14k,Some Maker,NOT_VERIFIED\r\nR2,10k,NOT_VERIFIED,NOT_VERIFIED\r\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self.project(tmp)
+            for data in (table.encode("utf-8"), table.encode("utf-8-sig"), table.encode("utf-16")):
+                (project / "bom.csv").write_bytes(data)
+                self.assertIn("2 row(s) in bom.csv. MPN is NOT_VERIFIED in 2 row(s), Manufacturer in 1 ", self.deliver(project)[1][0])
+            for data in (table.replace(",", ";").encode("utf-8"), table.replace(",", "\t").encode("utf-16"), b""):
+                (project / "bom.csv").write_bytes(data)
+                summary = self.deliver(project)[1][0]
+                self.assertEqual(summary.count("No parts table was read from bom.csv"), 2)
+                self.assertNotIn("MPN is NOT_VERIFIED in", summary)
+            (project / "bom.csv").write_bytes(b"Reference,MPN\nR1,1\x004k\nR2\n")  # a NUL, which Python before 3.11 refuses, and a short row
+            self.assertNotIn(">None<", self.deliver(project)[1][0])
 
     def test_odd_files_do_not_stop_the_package(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -653,11 +834,13 @@ class RecordedFilesTest(unittest.TestCase):
     def test_records_of_another_shape_are_an_error_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = self.project(tmp)
-            (project / "ir.json").write_text(json.dumps({"project": {"id": "demo"}, "simulation": ["x"]}), encoding="utf-8")
-            done = run(str(project), "--no-pdf")
-            self.assertEqual(done.returncode, 2)
-            self.assertNotIn("Traceback", done.stderr)
-            self.assertFalse((project / "demo_deliverables.zip").exists())
+            for odd in ({"simulation": ["x"]}, {"artifacts": {"gerber": {"content_hash": "sha256:0", "files": 5}}}):
+                (project / "ir.json").write_text(json.dumps({"project": {"id": "demo"}, **odd}), encoding="utf-8")
+                done = run(str(project), "--no-pdf")
+                self.assertEqual(done.returncode, 2)
+                self.assertIn("is not shaped as ai-eda writes it", done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
+                self.assertFalse((project / "demo_deliverables.zip").exists())
 
     @unittest.skipIf(os.name == "nt", "a symbolic link needs a privilege on Windows")
     def test_a_linked_output_folder_is_refused(self) -> None:
@@ -676,7 +859,7 @@ class RecordedFilesTest(unittest.TestCase):
 
 
 class ProgramsTest(unittest.TestCase):
-    """What the script asks kicad-cli and the browser for, with both replaced: neither is installed in CI."""
+    """What the script asks kicad-cli and the browser for, with both replaced: CI has no KiCad."""
 
     def test_the_pictures_are_asked_layer_by_layer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -729,7 +912,7 @@ class ProgramsTest(unittest.TestCase):
 
 
 class CopiedValuesTest(unittest.TestCase):
-    """Numbers and names the reports copy: a wrong copy must fail here."""
+    """Statuses, numbers and names the reports copy; only the cells asserted below are guarded."""
 
     def test_measured_values_counts_and_sources(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -740,12 +923,22 @@ class CopiedValuesTest(unittest.TestCase):
             (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
             summary = deliver.summary_html(project, "demo", ir, STAGES, {}, "en", {})
             detail = deliver.detail_html(project, "demo", ir, STAGES, "en", {})[0]
-        self.assertIn('<td class="k">5</td><td class="PASS">PASS</td>', summary)  # measured, verdict
+        self.assertIn('<td class="k">5 V</td><td class="k">4.98</td><td class="PASS">PASS</td>', summary)  # nominal, measured, verdict
+        self.assertIn('<td class="k">5 V</td><td class="k">-</td><td class="no record">no record</td>', summary)  # v_rise was never judged
+        self.assertIn('<td class="k">v(vout)</td><td>5</td>', summary)  # the operating point's own value
+        self.assertEqual(summary.count('<td class="k">DRC</td><td><span class="FAIL">FAIL</span>'), 2)  # at a glance, PCB
+        self.assertIn('<td class="k">R1</td><td class="k">14k</td>', summary)
+        self.assertIn("<td>5 V</td><td>user_requirement</td>", detail)
         self.assertIn("1 of 2 expectation(s) PASS", summary)
         self.assertIn("enclosure", summary)
         self.assertIn("user_requirement", detail)
         self.assertIn("Only the 40 longest are shown. All 47 are", summary)
         self.assertIn(">N44<", detail)
+        for s in STAGES:
+            self.assertIn(f'<span>{s["stage"]}</span><span class="{s["status"]}">{s["status"]}</span>', summary)
+            self.assertIn(f'<td class="k">{s["stage"]}</td><td class="{s["status"]}">{s["status"]}</td>', detail)
+        for html in (summary, detail):
+            self.assertIn('<td class="k">Verdict (RELEASE)</td><td><span class="NOT_VERIFIED">NOT_VERIFIED</span></td>', html)
 
     def test_a_current_is_found_under_the_names_ngspice_gives_it(self) -> None:
         for name in ("i(vamm)", "vamm#branch", "i(amm)", "amm#branch"):
@@ -756,9 +949,13 @@ class CopiedValuesTest(unittest.TestCase):
         svg = deliver.waveform_svg("t", "x", [0.0, 1.0], [("a", [0.0, 1.0])], False)
         (_, first), (_, last) = [tuple(map(float, p.split(","))) for p in svg.split('points="')[1].split('"')[0].split()]
         self.assertGreater(first, last)  # y grows downwards in an SVG
+        html = WaveformTest().drawn({"id": "w", "kind": "tran"}, raw_text("Transient Analysis", ["time", "v(in)", "v(out)"], [[0.0, 1.0, 0.0], [1.0, 1.0, 1.0]]))
+        first, last = [float(p.split(",")[1]) for p in html.split('points="')[1].split('"')[0].split()]
+        self.assertGreater(first, last)  # v(out) is drawn, not its neighbour
         rows = [[float(i), float(i)] for i in range(3001)]
         html = WaveformTest().drawn({"id": "w", "kind": "tran"}, raw_text("Transient Analysis", ["time", "v(out)"], rows))
-        self.assertIn("3001 point(s), every 2th point drawn", html)
+        self.assertIn("3001 point(s); of every 4 points", html)
+        self.assertEqual(len(html.split('points="')[1].split('"')[0].split()), 1501)
 
     def test_a_moved_project_and_a_write_error_are_said(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -791,7 +988,7 @@ class CopiedValuesTest(unittest.TestCase):
             ir["artifacts"] = {"kicad_step": {"path": "cpl.csv", "content_hash": "sha256:" + "0" * 64}}
             (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
             with zipfile.ZipFile(deliver.make_zip(project, "demo", STAGES, [], "summary_report")) as z:
-                self.assertIn("1 packaged file(s) differ from the hash", z.read("demo/README.txt").decode("utf-8"))
+                self.assertRegex(z.read("demo/README.txt").decode("utf-8"), r"1 packaged file\(s\) differ from the hash .*: cpl\.csv\n")
 
 
 if __name__ == "__main__":

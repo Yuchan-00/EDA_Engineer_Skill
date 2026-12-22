@@ -22,8 +22,9 @@ the absolute folder paths of this computer; the README says so.
 Without kicad-cli the pictures are left out; without a browser the .html files are written and the PDFs are not.
 
 Exit codes: 0 written (the README says what did not pass); 1 the project has no board yet, or pipeline.json records no
-stage outcome; 2 usage error, a project id that is not a plain name, or a file could not be written or replaced. Python 3.8
-or newer (checked in CI on 3.8 to 3.13), standard library only.
+stage outcome; 2 usage error, a project id that is not a plain name, records not shaped as ai-eda writes them, an output
+folder that is a link, or a file could not be read, written or replaced. Python 3.8 or newer (checked in CI on 3.8 to 3.13),
+standard library only.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import errno
 import glob
 import hashlib
 import html
+import io
 import json
 import math
 import os
@@ -45,7 +47,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 OUT_DIR = "deliverables"
 STAGE_REPORTS = ("01_이론_보고서", "02_부품선정_보고서", "03_회로_보고서", "04_최종_보고서")
@@ -68,7 +70,7 @@ TEXT: dict[str, dict[str, str]] = {
         "item": "항목", "content": "내용", "design": "설계", "parts": "부품", "parts_n": "{n}행 (bom.csv의 MPN 칸이 NOT_VERIFIED인 행 {u}개)", "sim": "시뮬레이션", "sim_n": "기대값 {n}개 중 PASS {p}개",
         "requirements": "요구사항", "value": "값", "stage": "단계", "status": "상태", "message": "메시지", "source": "출처", "stages": "단계 상태",
         "bom_note": "bom.csv {n}행. MPN 칸이 NOT_VERIFIED인 행 {u}개, Manufacturer 칸이 NOT_VERIFIED인 행 {m}개(파이프라인이 그 부품의 제조사·부품 번호를 확인하지 않았다는 표시).",
-        "no_bom": "bom.csv가 없습니다(제조 출력 단계에 도달하지 못함).", "no_sch": "회로도 그림 없음: kicad-cli를 찾지 못했거나 회로도 파일이 없습니다. KiCad로 .kicad_sch 파일을 여십시오.",
+        "no_bom": "bom.csv가 없습니다(제조 출력 단계에 도달하지 못함).", "bad_bom": "bom.csv에서 부품 표를 읽지 못했습니다(파이프라인이 쓴 쉼표 구분 표의 MPN 열이 없음). 파일을 직접 여십시오.", "no_sch": "회로도 그림 없음: kicad-cli를 찾지 못했거나 회로도 파일이 없습니다. KiCad로 .kicad_sch 파일을 여십시오.",
         "drawn": "KiCad가 그린", "spice_stage": "SPICE 단계", "exp": "기대값", "what": "분석: 벡터 (축약)", "nominal": "기준값", "measured": "측정값", "verdict": "판정", "verifies": "검증하는 요구사항",
         "no_exp": "시뮬레이션 기대값이 없습니다.", "other_checks": "계산·부품 적합성 검사", "check": "검사", "see_detail": "파형, 이론값 대 시뮬레이션 표, 검사별 내용은 상세 보고서에 있습니다.",
         "layers": "층", "placed": "부품 배치 수", "tracks": "트랙 / 비아", "pcb_compile": "PCB 컴파일", "mfg": "제조 출력", "gerbers": "Gerber·드릴 파일", "nofile": "없음",
@@ -79,13 +81,14 @@ TEXT: dict[str, dict[str, str]] = {
         "h_net": "넷 분석", "net": "넷", "kind": "종류", "net_class": "클래스", "pins": "연결된 핀", "segments": "배선 조각", "length": "동박 길이 (mm)", "vias": "비아", "on_layers": "층",
         "net_note": "넷 {n}개: 배선된 넷 {r}개, 핀이 둘 이상인데 배선 조각이 없는 넷 {u}개. 길이는 IR에 기록된 트랙 조각의 길이를 더한 값입니다(판정 아님).",
         "net_more": "긴 순서로 {k}개만 실었습니다. 전체 {n}개는 상세 보고서의 넷 분석 장에 있습니다.", "ch_nets": "넷 분석 (전체)",
-        "wave": "시뮬레이션 파형", "wave_cap": "해석 {a} — ngspice 결과 파일 {f} ({n}점{s})에서 그린 것. 그림은 값을 다시 계산하지 않습니다.", "wave_stride": ", {k}점마다 1점 표시",
+        "wave": "시뮬레이션 파형", "wave_cap": "해석 {a} — ngspice 결과 파일 {f} ({n}점{s})에서 그린 것. 그림은 값을 다시 계산하지 않습니다.", "wave_stride": ", {k}점 묶음마다 첫 점과 가장 낮은 점, 가장 높은 점만 표시", "wave_some": " 벡터 {m}개 중 {d}개만 그렸습니다.",
         "no_raw": "해석 {a}: 읽을 수 있는 결과 파일 {f}이(가) 없어 파형을 그리지 못했습니다. 시뮬레이션의 판정은 위 SPICE 단계의 상태를 보십시오.",
         "op_note": "해석 {a}는 동작점(한 점) 해석이라 파형이 없습니다. 결과 파일 {f}의 값:", "vector": "벡터", "x_time": "시간 (s)", "x_freq": "주파수 (Hz)", "x_sweep": "스윕",
         "borrowed": "아래 그림은 파이프라인 보고서 {f}의 그림을 그대로 옮긴 것입니다(상세 보고서에도 같은 그림이 있습니다).", "net_chart": "넷별 동박 길이",
         "net_chart_cap": "넷별 동박 길이 (mm): IR에 기록된 트랙 조각 길이의 합, 긴 순서로 {k}개.",
         "stopped": "실행이 끝까지 가지 않았습니다", "left_out": "설계에서 뺀 요구사항 (사용자 결정)", "older": "마지막 실행보다 오래된 보고서(다시 만들지 않음)",
-        "edited": "검사한 뒤에 바뀐 파일이 있습니다: {f}. PASS를 포함한 모든 상태는 파이프라인이 기록한 파일에 대한 것이고, 지금 들어 있는 파일은 검사되지 않았습니다.", "gone": "없어짐",
+        "edited": "검사한 뒤에 바뀐 파일이 있습니다: {f}. PASS를 포함한 모든 상태는 파이프라인이 기록한 파일에 대한 것이고, 지금 들어 있는 파일은 검사되지 않았습니다. `ai-eda run`은 이 파일들을 ir.json에서 다시 만들어 직접 고친 내용을 지웁니다. 먼저 사본을 남기고, 고친 파일은 그대로 kicad-cli(erc, drc)로 검사하십시오.", "gone": "없어짐",
+        "unknown": "검사한 파일과 같은지 비교하지 못한 것이 있습니다(기록된 위치가 이 폴더가 아님): {f}.", "old_raw": "해석 {a}: 결과 파일 {f}은(는) 마지막 실행이 만든 것이 아닙니다(마지막 SPICE 결과가 가리키는 파일이 아님). 아래는 그 이전 실행의 값입니다.", "added": "검사한 실행이 만든 파일이 아님",
         "c_project": "프로젝트", "c_created": "설계 생성일", "c_issued": "보고서 작성일", "c_tool": "생성 도구", "c_verdict": "판정 (RELEASE)",
         "c_foot": "이 문서는 ai-eda 파이프라인의 기록(ir.json, pipeline.json)에서 자동으로 만들어졌습니다. 상태와 수치는 파이프라인이 기록한 그대로이며, 이 문서가 새로 판정한 것은 없습니다.",
     },
@@ -97,7 +100,7 @@ TEXT: dict[str, dict[str, str]] = {
         "item": "Item", "content": "Content", "design": "Design", "parts": "Parts", "parts_n": "{n} row(s) ({u} with MPN = NOT_VERIFIED in bom.csv)", "sim": "Simulation", "sim_n": "{p} of {n} expectation(s) PASS",
         "requirements": "Requirements", "value": "Value", "stage": "Stage", "status": "Status", "message": "Message", "source": "Source", "stages": "Stage statuses",
         "bom_note": "{n} row(s) in bom.csv. MPN is NOT_VERIFIED in {u} row(s), Manufacturer in {m} (the pipeline's mark that it did not verify that part's maker and part number).",
-        "no_bom": "There is no bom.csv (the manufacturing-output stage was not reached).", "no_sch": "No schematic picture: kicad-cli was not found or the schematic file is missing. Open the .kicad_sch file in KiCad.",
+        "no_bom": "There is no bom.csv (the manufacturing-output stage was not reached).", "bad_bom": "No parts table was read from bom.csv (it has no MPN column, so it is not the comma-separated table the pipeline wrote): open the file itself.", "no_sch": "No schematic picture: kicad-cli was not found or the schematic file is missing. Open the .kicad_sch file in KiCad.",
         "drawn": "drawn by KiCad from", "spice_stage": "SPICE stage", "exp": "Expectation", "what": "Analysis: vector (reduction)", "nominal": "Nominal", "measured": "Measured", "verdict": "Verdict", "verifies": "Verifies",
         "no_exp": "There are no simulation expectations.", "other_checks": "Calculation and part-fit checks", "check": "Check", "see_detail": "Full stage messages and per-check details are in the detailed report.",
         "layers": "Layers", "placed": "Parts placed", "tracks": "Tracks / vias", "pcb_compile": "PCB compile", "mfg": "Manufacturing outputs", "gerbers": "Gerber and drill files", "nofile": "none",
@@ -108,13 +111,14 @@ TEXT: dict[str, dict[str, str]] = {
         "h_net": "Net analysis", "net": "Net", "kind": "Kind", "net_class": "Class", "pins": "Connected pins", "segments": "Track segments", "length": "Copper length (mm)", "vias": "Vias", "on_layers": "Layers",
         "net_note": "{n} net(s): {r} routed, {u} with two or more pins and no track segment. The length is the sum of the track segments recorded in the IR (not a verdict).",
         "net_more": "Only the {k} longest are shown. All {n} are in the net analysis chapter of the detailed report.", "ch_nets": "Net analysis (complete)",
-        "wave": "Simulation waveform", "wave_cap": "Analysis {a} — drawn from the ngspice result file {f} ({n} point(s){s}). The picture recomputes nothing.", "wave_stride": ", every {k}th point drawn",
+        "wave": "Simulation waveform", "wave_cap": "Analysis {a} — drawn from the ngspice result file {f} ({n} point(s){s}). The picture recomputes nothing.", "wave_stride": "; of every {k} points the first, the lowest and the highest are drawn", "wave_some": " {d} of {m} vectors are drawn.",
         "no_raw": "Analysis {a}: there is no readable result file {f}, so no waveform could be drawn. For the verdict see the status of the SPICE stage above.",
         "op_note": "Analysis {a} is an operating point (one point), so it has no waveform. Values in the result file {f}:", "vector": "Vector", "x_time": "Time (s)", "x_freq": "Frequency (Hz)", "x_sweep": "Sweep",
         "borrowed": "The figures below are copied unchanged from the pipeline's report {f} (the detailed report holds the same figures).", "net_chart": "Copper length per net",
         "net_chart_cap": "Copper length per net (mm): the sum of the track segments recorded in the IR, the {k} longest.",
         "stopped": "The run did not finish", "left_out": "Left out of the design (the user's decision)", "older": "Report older than the last run (not rewritten)",
-        "edited": "FILES CHANGED AFTER THE CHECKS: {f}. Every status here, PASS included, is about the files the pipeline recorded; the files as they are now were not checked.", "gone": "missing",
+        "edited": "FILES CHANGED AFTER THE CHECKS: {f}. Every status here, PASS included, is about the files the pipeline recorded; the files as they are now were not checked. `ai-eda run` writes these files again from ir.json and your own edits are lost: keep a copy first, and check the edited files as they are with kicad-cli (erc, drc).", "gone": "missing",
+        "unknown": "NOT COMPARED WITH THE CHECKED FILES (recorded in another folder than this one): {f}.", "old_raw": "Analysis {a}: the result file {f} is not of the last run (its SPICE result does not name this file). What follows is of an earlier run.", "added": "not a file of the checked run",
         "c_project": "Project", "c_created": "Design created", "c_issued": "Report issued", "c_tool": "Generated by", "c_verdict": "Verdict (RELEASE)",
         "c_foot": "This document was generated from the records of the ai-eda pipeline (ir.json, pipeline.json). Every status and number is the pipeline's own; this document judges nothing anew.",
     },
@@ -396,13 +400,24 @@ def waveform_svg(title: str, x_label: str, xs: list[float], series: list[tuple[s
     return "".join(out)
 
 
-def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covered: int = 0) -> str:
+def drawn_points(rows: list[list[float]], columns: list[int], block: int) -> list[int]:
+    """The points to draw of a long result: of every ``block`` its first and each column's lowest and highest, so a short peak is not lost."""
+    keep = {len(rows) - 1}
+    for start in range(0, len(rows), block):
+        part = range(start, min(start + block, len(rows)))
+        keep.update([start, *(pick(part, key=lambda i: rows[i][c]) for c in columns for pick in (min, max))])
+    return sorted(keep)
+
+
+def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covered: tuple[str, ...] = ()) -> str:
     """One waveform per analysis, drawn from its ngspice rawfile; an operating point gets its values as a table and a missing file is said.
 
-    ``covered`` is how many waveform figures of the pipeline's own report are already on the page: when they cover every
-    analysis that has a waveform, the drawings are left out (the tables and the missing-file lines stay).
+    ``covered`` holds the titles of the pipeline's own waveform figures already on the page: an analysis named there is not
+    drawn a second time.
     """
-    simulation = ir.get("simulation") or {}
+    simulation, spice = ir.get("simulation") or {}, latest_results(ir).get("spice")
+    # the newest SPICE result names every rawfile of the last simulation with its hash, and none when nothing was simulated
+    of_run = {str(e.get("content_hash")) for e in (spice or {}).get("evidence") or [] if isinstance(e, dict)}
     wanted: dict[str, list[str]] = {}
     for e in simulation.get("expectations") or []:
         if isinstance(e, dict):
@@ -415,29 +430,36 @@ def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covere
         ident, kind = str(analysis["id"]), str(analysis.get("kind") or "")
         path = project / "spice" / ident / f"{name}.{kind}.raw"  # the folder is the analysis' id, the file its kind
         loaded.append((ident, kind, path, read_raw(path)))
-    drawable = sum(1 for _, _, _, raw in loaded if raw is not None and len(raw["rows"]) >= 2)
-    draw_own = covered < drawable  # the pipeline's figures do not cover every analysis: draw them all here
     for ident, kind, path, raw in loaded:
         shown = path.relative_to(project).as_posix()
         if raw is None:
             parts.append(f'<p class="d-note">{esc(t["no_raw"].format(a=ident, f=shown))}</p>')
             continue
+        if spice is not None and "sha256:" + file_sha256(path) not in of_run:
+            parts.append(f'<p class="d-note">{esc(t["old_raw"].format(a=ident, f=shown))}</p>')
         names, rows = raw["names"], raw["rows"]
         if len(rows) < 2:  # an operating point: nothing to draw, the numbers themselves
             parts.append(f'<p class="small">{esc(t["op_note"].format(a=ident, f=shown))}</p>' + table([t["vector"], t["value"]], [[key_cell(n), esc(f"{v:.6g}")] for n, v in list(zip(names, rows[0]))[:40]]))
             continue
-        if not draw_own:
+        if any(re.search(rf"해석 {re.escape(ident)}(?: \(|$)", title) for title in covered):
             continue
         picked = [n for n in dict.fromkeys(raw_name(v, names) for v in wanted.get(ident, [])) if n]
-        if not picked:  # no expectation names a drawable vector: the first node voltages
-            picked = [n for n in names[1:] if n.startswith("v(")][:4] or names[1:5]
-        stride = max(1, len(rows) // 1500)
-        xs = [r[0] for r in rows[::stride]]
-        series = [(f"|{n}|" if raw["complex"] else n, [r[names.index(n)] for r in rows[::stride]]) for n in picked[:6]]  # an ac vector is drawn as its magnitude
+        if not picked:  # no expectation names a drawable vector: the node voltages
+            picked = [n for n in names[1:] if n.startswith("v(")] or names[1:]
+        amperes = {n for n in picked if n.startswith("i(") or n.endswith("#branch")}
+        groups = [("V", [n for n in picked if n not in amperes][:len(WAVE_COLORS)]), ("A", [n for n in picked if n in amperes][:len(WAVE_COLORS)])]
+        every, picked = len(picked), [n for _, group in groups for n in group]
+        block = math.ceil(len(rows) / 1000)
+        shown_rows = [rows[i] for i in drawn_points(rows, [names.index(n) for n in picked], block)]
+        xs = [r[0] for r in shown_rows]
         x_label, log_x = (t["x_freq"], True) if kind == "ac" else (t["x_time"], False) if kind == "tran" else (f'{t["x_sweep"]}: {names[0]}', False)
-        caption = t["wave_cap"].format(a=ident, f=shown, n=len(rows), s=t["wave_stride"].format(k=stride) if stride > 1 else "")
-        chart = waveform_svg(t["wave"] + " — " + ident, x_label, xs, series, log_x)  # no nested same-quote f-string: that needs Python 3.12
-        parts.append(f"<figure>{chart}<figcaption>{esc(caption)}</figcaption></figure>")
+        caption = t["wave_cap"].format(a=ident, f=shown, n=len(rows), s=t["wave_stride"].format(k=block) if block > 1 else "") + (t["wave_some"].format(d=len(picked), m=every) if len(picked) < every else "")
+        charts = ""
+        for unit, group in groups:  # a current of milliamperes is a flat line on an axis of volts: a chart of its own
+            if group:  # an ac vector is drawn as its magnitude
+                series = [(f"|{n}|" if raw["complex"] else n, [r[names.index(n)] for r in shown_rows]) for n in group]
+                charts += waveform_svg(f'{t["wave"]} — {ident} ({unit})', x_label, xs, series, log_x)
+        parts.append(f"<figure>{charts}<figcaption>{esc(caption)}</figcaption></figure>")
     return "".join(parts)
 
 
@@ -445,6 +467,8 @@ def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covere
 SIM_FIGURES = ("이론 공칭값 대 시뮬레이션", "시뮬레이션 파형")
 NET_FIGURES = ("넷별 동박 길이", "넷별 배선 지연과 임계 길이")
 WAVE_TITLE = "시뮬레이션 파형"
+#: what the pipeline's caption says of a long waveform: drawn from evenly spaced points, a steady tone seems to beat. The summary draws those itself
+THINNED = "균등 간격으로 최대"
 BOARD_FIGURES = ("보드 그림 (동박 포함)",)
 
 
@@ -452,7 +476,9 @@ def run_started(record: Path) -> float:
     """When the recorded run finished its first stage: a report written before that is an earlier run's.
 
     The run writes its reports first and pipeline.json last, so the record's own file time would call every report old.
-    A record without readable stage times gives its file time.
+    A record without readable stage times gives its file time. A zip keeps local clock times: unpacked in another time zone
+    every file time is off by whole quarter hours, which the record's own file time (written right after the last stage,
+    two seconds of rounding) shows and the result follows.
     """
     state = load_json(record).get("state")
     outcomes = state.get("outcomes") if isinstance(state, dict) else None
@@ -463,7 +489,8 @@ def run_started(record: Path) -> float:
             times.append(datetime.datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp())
         except (ValueError, OverflowError, OSError):
             continue
-    return min(times) if times else record.stat().st_mtime
+    written = record.stat().st_mtime
+    return min(times) + math.floor((written - max(times) + 2) / 900) * 900 if times else written
 
 
 def pipeline_figures(project: Path, stem: str, wanted: tuple[str, ...]) -> tuple[list[str], bool]:
@@ -478,7 +505,7 @@ def pipeline_figures(project: Path, stem: str, wanted: tuple[str, ...]) -> tuple
     found = []
     for m in re.finditer(r"<figure>.*?</figure>", text, re.S):
         title = re.search(r"<title>(.*?)</title>", m.group(0), re.S)
-        if title and any(w in title.group(1) for w in wanted):
+        if title and any(w in title.group(1) for w in wanted) and THINNED not in m.group(0):
             found.append(m.group(0))
     return found, stale
 
@@ -565,7 +592,7 @@ def net_table(ir: dict, t: dict[str, str], limit: int | None = None) -> tuple[st
         name = str(n.get("name"))
         pins = [f"{pin.get('component_ref')}.{pin.get('pin_number')}" for pin in n.get("pins") or [] if isinstance(pin, dict)]
         rows.append([
-            key_cell(name), esc(n.get("kind") or "-"), esc(n.get("net_class") or "-"), esc(", ".join(pins[:10]) + (f" … (+{len(pins) - 10})" if len(pins) > 10 else "")),
+            key_cell(name), key_cell(n.get("kind") or "-"), key_cell(n.get("net_class") or "-"), esc(", ".join(pins[:10]) + (f" … (+{len(pins) - 10})" if len(pins) > 10 else "")),
             key_cell(segments.get(name, 0)), key_cell(f"{length.get(name, 0.0):.2f}"), key_cell(vias.get(name, 0)), esc(", ".join(sorted(layers.get(name, []))) or "-"),
         ])
     html_table = table([t["net"], t["kind"], t["net_class"], t["pins"], t["segments"], t["length"], t["vias"], t["on_layers"]], rows)
@@ -676,9 +703,17 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
     open_stages = [s for s in stages if s.get("status") not in OK_STATUSES]
     release = status.get("release", {})
     bom: list[dict] = []
+    no_bom = t["no_bom"]
     if (project / "bom.csv").exists():
-        with open(project / "bom.csv", newline="", encoding="utf-8-sig", errors="replace") as f:  # an edited BOM may be in another code page
-            bom = list(csv.DictReader(f))
+        no_bom = t["bad_bom"]
+        data = (project / "bom.csv").read_bytes()  # an edited BOM may be in another code page, or UTF-16 with its two mark bytes
+        encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+        try:
+            bom = list(csv.DictReader(io.StringIO(data.decode(encoding, "replace"), newline="")))
+        except csv.Error:  # Python before 3.11 refuses a NUL
+            pass
+        if bom and "MPN" not in bom[0]:  # saved with other separators: a count of its cells would be false
+            bom = []
     unverified = sum(1 for row in bom if row.get("MPN") == "NOT_VERIFIED")  # counts of cells, copied: this script does not decide what is confirmed
     no_maker = sum(1 for row in bom if row.get("Manufacturer") == "NOT_VERIFIED")
     stop_line = f'<p class="d-note"><b>{esc(t["stopped"])}</b>: {esc(stopped)}</p>' if stopped else ""
@@ -706,7 +741,7 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
         [key_cell(t["design"]), esc((ir.get("topology") or {}).get("name") or "-")],
         [key_cell(t["requirements"]), esc(", ".join(f"{r.get('key')} = {quantity(r.get('value'))}" for r in requirements(ir)) or "-")],
         *([[key_cell(t["left_out"]), esc(", ".join(left_out(ir)))]] if left_out(ir) else []),
-        [key_cell(t["parts"]), esc(t["parts_n"].format(n=len(bom), u=unverified))],
+        [key_cell(t["parts"]), esc(t["parts_n"].format(n=len(bom), u=unverified) if bom else no_bom)],
         [key_cell(t["sim"]), f"{badge(status.get('spice', {}).get('status'), t['none'])} — {esc(t['sim_n'].format(n=len(expectations), p=passed))}"],
         [key_cell("ERC"), stage_line("erc")], [key_cell("DRC"), stage_line("drc")], [key_cell(t["mfg"]), stage_line("manufacturing_outputs", 90)],
     ]))
@@ -715,10 +750,10 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
     parts.append(f'<h2 class="page" id="s2">{esc(title["h_bom"])}</h2>')
     if bom:
         cols = [c for c in ("Reference", "Value", "Description", "Manufacturer", "MPN", "Footprint", "Qty") if c in bom[0]]
-        parts.append(table(cols, [[(status_cell(row[c]) if row[c] == "NOT_VERIFIED" else key_cell(row[c]) if c in ("Reference", "Value", "Qty") else esc(row[c])) for c in cols] for row in bom]))
+        parts.append(table(cols, [[(status_cell(row[c]) if row[c] == "NOT_VERIFIED" else key_cell(row[c] or "") if c in ("Reference", "Value", "Qty") else esc(row[c] or "")) for c in cols] for row in bom]))
         parts.append(f'<p class="small">{esc(t["bom_note"].format(n=len(bom), u=unverified, m=no_maker))}</p>')
     else:
-        parts.append(f'<p class="d-note">{esc(t["no_bom"])}</p>')
+        parts.append(f'<p class="d-note">{esc(no_bom)}</p>')
 
     parts.append(f'<h2 class="page" id="s3">{esc(title["h_sch"])}</h2>')
     sheets = [k for k in pictures if k.startswith("schematic")]
@@ -747,7 +782,7 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
     if other:
         parts.append(f"<h3>{esc(t['other_checks'])}</h3>" + table([t["check"], t["status"], t["message"]], [[key_cell(k), status_cell(r.get("status")), esc(one_line(r.get("message"), 200))] for k, r in other]))
     sim_figures, sim_list = borrowed_html(project, "04_최종_보고서", SIM_FIGURES, t) if lang == "ko" else ("", [])
-    covered = sum(1 for f in sim_list if WAVE_TITLE in f)
+    covered = tuple(html.unescape(title) for f in sim_list for title in re.findall(r"<title>(.*?)</title>", f, re.S) if WAVE_TITLE in title)
     parts.append(f"<h3>{esc(t['wave'])}</h3>" + sim_figures + waveforms_html(project, name, ir, t, covered))
     parts.append(f'<p class="small">{esc(t["see_detail"])}</p>')
 
@@ -883,39 +918,64 @@ def file_set_sha256(paths: list[Path]) -> str:
 CHECKED_KINDS = ("spice_netlist", "kicad_sch", "kicad_pro", "kicad_pcb", "bom", "cpl", "gerber", "drill")
 
 
-def recorded_path(project: Path, reference: str, record: dict) -> Path | None:
-    """Where a file the records name lies in this folder, also after the folder was copied or moved; ``None`` outside it."""
-    path, was = Path(reference), record.get("ir_file")
+def project_folders(project: Path, ir: dict, record: dict) -> list[str]:
+    """The folders the records may have been written in, the surest first: the one ir.json names (`ai-eda relocate` changes it
+    together with the artifact paths), the one the last run worked in, and this one."""
+    ran, meta = record.get("ir_file"), ir.get("project")
+    folder = meta.get("workdir") if isinstance(meta, dict) else None
+    ran_in = str((PureWindowsPath if PureWindowsPath(ran).drive else PurePosixPath)(ran).parent) if isinstance(ran, str) and ran else ""
+    return [f for f in (folder, ran_in, str(project)) if isinstance(f, str) and f]
+
+
+def recorded_path(project: Path, reference: str, folders: list[str]) -> Path | None:
+    """Where a file the records name lies in this folder, also after the folder was copied, moved or taken to another
+    system; ``None`` when it was recorded outside all of ``folders`` (:func:`project_folders`)."""
+    flavour = PureWindowsPath if PureWindowsPath(reference).drive else PurePosixPath  # the spelling of the system that wrote the record
+    path = flavour(reference)
     if not path.is_absolute():
-        return None if PureWindowsPath(reference).drive else project / path
-    roots = [project, *([Path(was).parent] if isinstance(was, str) and was else [])]
-    for spelled in (path, path.parent.resolve() / path.name):  # one folder can have two names: a link, macOS /var, a Windows short name
-        for root in (*roots, *(r.resolve() for r in roots)):
+        return None if path.drive else project / reference
+
+    def below(target: PurePath, roots: list[PurePath]) -> Path | None:
+        for root in roots:
             try:
-                return project / spelled.relative_to(root)
+                return project.joinpath(*target.relative_to(root).parts)
             except ValueError:
                 continue
-    return None
+        return None
+
+    roots = [flavour(f) for f in folders]
+    found = below(path, roots)
+    if found is None and (flavour is PureWindowsPath) == (os.name == "nt"):  # one folder can have two names here: a link, macOS /var, a Windows short name
+        found = below(Path(reference).parent.resolve() / path.name, [*roots, *(Path(f).resolve() for f in folders)])
+    return found
 
 
 def changed_since_checks(project: Path, ir: dict, record: dict, t: dict[str, str]) -> str:
-    """One sentence naming the design and manufacturing files whose bytes are not the ones the pipeline recorded; empty when all are."""
-    artifacts = ir.get("artifacts")
+    """The design and manufacturing files whose bytes are not the ones the pipeline recorded, and those that could not be compared; empty when all match."""
+    artifacts, folders = ir.get("artifacts"), project_folders(project, ir, record)
     found: list[str] = []
+    unknown: list[str] = []
+    known: set[Path] = set()
     for key, artifact in sorted((artifacts if isinstance(artifacts, dict) else {}).items()):
         if not isinstance(artifact, dict) or str(artifact.get("kind") or key) not in CHECKED_KINDS or not artifact.get("content_hash"):
             continue
         members = [str(f) for f in artifact.get("files") or []]
-        paths = [recorded_path(project, f, record) for f in members or [str(artifact.get("path"))]]
+        paths = [recorded_path(project, f, folders) for f in members or [str(artifact.get("path"))]]
         here = [p for p in paths if p is not None]
-        if len(here) != len(paths):  # recorded for files this folder never held: nothing to compare
+        if len(here) != len(paths):
+            unknown.append(str(key))
             continue
+        known.update(here)
         gone = [p for p in here if not p.is_file()]
         if gone:
             found += [f"{p.relative_to(project).as_posix()} ({t['gone']})" for p in gone]
         elif not hash_matches(str(artifact["content_hash"]), file_set_sha256(here) if members else file_sha256(here[0])):
             found.append(", ".join(p.relative_to(project).as_posix() for p in here) if len(here) < 3 else f"{here[0].parent.relative_to(project).as_posix()}/ ({key}, {len(here)})")
-    return t["edited"].format(f="; ".join(dict.fromkeys(found))) if found else ""
+    if not unknown:  # a second file for a layer or the drills, put there by hand, would go to the manufacturer unnoticed
+        for folder in sorted({p.parent for p in known} - {project}):
+            added = [p.relative_to(project) for p in sorted(folder.iterdir()) if p.is_file() and p not in known] if folder.is_dir() else []
+            found += [f"{p.as_posix()} ({t['added']})" for p in added if not exclusion_reason(p, str((ir.get("project") or {}).get("id") or ""))]
+    return " ".join([t["edited"].format(f="; ".join(dict.fromkeys(found)))] * bool(found) + [t["unknown"].format(f=", ".join(unknown))] * bool(unknown))
 
 
 def findings(project: Path, ir: dict, record: dict, t: dict[str, str]) -> str:
@@ -1089,13 +1149,15 @@ def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, d
         if row.get("kind") == "directory" and not any(p.startswith(row["package_path"] + "/") for p in selected):
             row.update(outcome="excluded", package_path=None, reason="directory has no included files")
     pipeline = load_json(project / "pipeline.json")
+    folders = project_folders(project, ir, pipeline)
     file_sets = []
     for key, artifact in sorted(artifacts.items()) if isinstance(artifacts, dict) else ():
         if isinstance(artifact, dict) and artifact.get("files") and artifact.get("content_hash"):
-            paths = [recorded_path(project, str(f), pipeline) for f in artifact["files"]]
-            actual = file_set_sha256(paths) if all(p is not None and p.is_file() for p in paths) else None
+            paths = [recorded_path(project, str(f), folders) for f in artifact["files"]]
+            here = [p for p in paths if p is not None]
+            actual = file_set_sha256(here) if len(here) == len(paths) and all(p.is_file() for p in here) else None
             file_sets.append({"record": f"ir.json:artifacts.{key}", "files": len(paths), "recorded_sha256": artifact["content_hash"], "sha256": actual,
-                              "outcome": "missing" if actual is None else "match" if hash_matches(str(artifact["content_hash"]), actual) else "changed"})
+                              "outcome": "not_compared" if len(here) != len(paths) else "missing" if actual is None else "match" if hash_matches(str(artifact["content_hash"]), actual) else "changed"})
     return {"schema_version": 1, "path_base": "ZIP extraction directory",
             "pipeline_ir_association": pipeline_association(project, pipeline),
             "policy": "Only referenced files and listed folders; hidden/private paths and locks excluded. A file whose recorded hash differs from its current bytes is packaged as it is now with outcome included_changed. Records are unchanged.",
@@ -1227,25 +1289,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{project}: no {name}.kicad_pcb yet - run the pipeline to the PCB stage first", file=sys.stderr)
         return 1
     t = TEXT[args.lang]
-    stopped = run_stopped(record, stages)
     notes: list[str] = []
-    association = pipeline_association(project, record)
-    if association["message"]:
-        notes.append(association["message"])
-    edited = changed_since_checks(project, ir, record, TEXT["en"])
-    if edited:
-        notes.append(edited)
-    if stopped:
-        notes.append(f"The run did not finish: {stopped}. Files of an earlier run may still be in the folder; they are not this run's.")
-    recorded_for = record.get("ir_file")
-    if isinstance(recorded_for, str) and recorded_for and Path(recorded_for) != project / "ir.json":
-        notes.append(f"pipeline.json was recorded for another ir.json ({recorded_for}): the folder was copied or moved; run `ai-eda relocate` and `ai-eda run` to make the record this project's.")
     out = project / OUT_DIR
     for folder in (out, out / "pictures"):  # a link would make this script delete and write files somewhere else
         if folder.exists() and folder.resolve() != project / folder.relative_to(project):
             print(f"{folder} is a link to {folder.resolve()}: this script writes only inside the project folder; nothing was written", file=sys.stderr)
             return 2
     try:
+        stopped = run_stopped(record, stages)
+        association = pipeline_association(project, record)
+        if association["message"]:
+            notes.append(association["message"])
+        edited = changed_since_checks(project, ir, record, TEXT["en"])
+        if edited:
+            notes.append(edited)
+        if stopped:
+            notes.append(f"The run did not finish: {stopped}. Files of an earlier run may still be in the folder; they are not this run's.")
+        recorded_for = record.get("ir_file")
+        if isinstance(recorded_for, str) and recorded_for and Path(recorded_for) != project / "ir.json":
+            notes.append(f"pipeline.json was recorded for another ir.json ({recorded_for}): the folder was copied or moved; run `ai-eda relocate` and `ai-eda run` to make the record this project's" + (" (after you kept a copy of the changed files: the run writes them again)." if edited else "."))
         out.mkdir(exist_ok=True)
         for stale in own_reports(out):  # a report of an earlier call (another language, an older run) is not this run's; other files stay
             stale.unlink()
