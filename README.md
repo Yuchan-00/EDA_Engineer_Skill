@@ -94,9 +94,9 @@ simulation, ERC and DRC in a temporary folder, so that mistakes are corrected be
 
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - portability checks (`--sync` refreshes the `.claude` copy)
 - [tools/check_report.py](tools/check_report.py) - checks that a report has the promised section titles
-- [tests/](tests/) - tests of the tools, of `deliver.py` and of `precheck.py` (`python -m unittest discover -s tests`, stdlib only; `pytest` works too). The two tests that run the pre-check on a real design are skipped without an installed `ai-eda`, as in CI
+- [tests/](tests/) - tests of the tools, of `deliver.py` and of `precheck.py` (`python -m unittest discover -s tests`, stdlib only; `pytest` works too). The tests that run the real `ai-eda` and KiCad are skipped without an installed `ai-eda`, as in CI
 - [tests/test_contract.py](tests/test_contract.py) - the skill's facts (external actions, stages, LLM providers, confirmation words, subcommands, flags, templates, the design-file example's keys and the tables of stimulus, analysis and reduction parameters, devices, the figure titles `deliver.py` reuses, what `precheck.py` calls) against an AI EDA Engineer checkout: `AI_EDA_ENGINEER_SRC=<checkout> python -m unittest tests.test_contract`
-- [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: the tests on Python 3.8 to 3.13 (Linux) and 3.12 (Windows, macOS), and the contract tests against the reference commit named in `references/pipeline.md`
+- [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI, on pull requests and pushes to `main`: the tests on Python 3.8 to 3.13 (Linux) and 3.12 (Windows, macOS), and the contract tests against the reference commit named in `references/pipeline.md`
 
 ## Contributing
 

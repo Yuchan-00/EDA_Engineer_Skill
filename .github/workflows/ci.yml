@@ -3,8 +3,10 @@
 # system's source at the commit references/pipeline.md names. No KiCad, ngspice or ai-eda is installed here.
 name: ci
 
+# A commit on a pull request's branch is tested once, as the pull request; a branch without one is not tested.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

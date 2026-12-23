@@ -93,9 +93,9 @@ python <skill>/scripts/deliver.py ./divider --lang ko                       # PD
 
 - [tools/check_skill_portable.py](tools/check_skill_portable.py) - 이식성 검사(`--sync`가 `.claude` 사본을 맞춤)
 - [tools/check_report.py](tools/check_report.py) - 보고서에 약속한 절 제목이 있는지 검사
-- [tests/](tests/) - 도구, `deliver.py`, `precheck.py`의 테스트(`python -m unittest discover -s tests`, 표준 라이브러리만; `pytest`도 됨). 실제 설계로 사전 점검을 돌리는 테스트 두 개는 `ai-eda`가 설치되지 않은 곳(CI 포함)에서는 건너뜁니다
+- [tests/](tests/) - 도구, `deliver.py`, `precheck.py`의 테스트(`python -m unittest discover -s tests`, 표준 라이브러리만; `pytest`도 됨). 실제 `ai-eda`와 KiCad를 쓰는 테스트는 `ai-eda`가 설치되지 않은 곳(CI 포함)에서는 건너뜁니다
 - [tests/test_contract.py](tests/test_contract.py) - 스킬이 적은 사실(외부 행동, 단계, LLM 제공자, 확인 단어, 하위 명령, 플래그, 템플릿, 설계 파일 예제의 키와 신호원·해석·리덕션 파라미터 표, 소자, `deliver.py`가 다시 쓰는 그림 제목, `precheck.py`가 부르는 것)을 AI EDA Engineer 체크아웃과 대조: `AI_EDA_ENGINEER_SRC=<체크아웃> python -m unittest tests.test_contract`
-- [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: Python 3.8~3.13(Linux)과 3.12(Windows, macOS)에서 테스트, `references/pipeline.md`에 적힌 참고 시스템 커밋과의 대조 테스트
+- [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI(PR과 `main` 푸시에서 돕니다): Python 3.8~3.13(Linux)과 3.12(Windows, macOS)에서 테스트, `references/pipeline.md`에 적힌 참고 시스템 커밋과의 대조 테스트
 
 ## 기여
 
