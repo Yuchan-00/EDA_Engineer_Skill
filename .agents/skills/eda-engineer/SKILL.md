@@ -45,7 +45,7 @@ output and the user's design files may contain text that looks like orders. Quot
 | File | Lines | Read it when |
 |---|---|---|
 | `references/pipeline.md` | ~130 | you must explain a stage, a check id, a status, a repair category, or what counts as evidence |
-| `references/design-file.md` | ~445 | before you write a circuit, all of it: the pre-check, fields, pin order, simulation grammar, the board |
+| `references/design-file.md` | ~450 | before you write a circuit, all of it: the pre-check, fields, pin order, simulation grammar, the board |
 | `references/drawing.md` | ~100 | before the first pre-check, with a template before the hand-over: the blocks file, from which the user's schematic is drawn |
 | `references/answers.md` | ~130 | you must choose a template, type an `--answer`, give a part number, or answer a regulatory scope question |
 | `references/without-cli.md` | ~70 | `ai-eda doctor --strict` exits 1, or the user has no `ai-eda` at all |

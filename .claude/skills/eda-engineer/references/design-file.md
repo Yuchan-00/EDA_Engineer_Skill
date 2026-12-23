@@ -227,7 +227,8 @@ value used for op instead of transient time=0 value`). Without it an `op` uses t
 | `am` (ngspice 43+) | params `va` `vo` `mf` `fc` `td` |
 | `sffm` | params `vo` `va` `fc` `mdi` `fs` |
 
-Any stimulus may add the param `ac` (a magnitude, normally 1.0); an `ac` analysis needs at least one that has it.
+Any stimulus may add the param `ac` (a magnitude, normally 1.0); an `ac` analysis needs at least one that has it. Give equal channels
+equal levels, there and in `tran`: the report draws their curves into one chart, where unequal ones look like a fault.
 
 | analysis `kind` | params |
 |---|---|
@@ -372,7 +373,8 @@ socket's face: that is a change after the last run (below). Tell the user with t
   2. Tell the user: this board has no mounting holes (the places of H1 to H4 stay free for a change after the last run; a hole as
      a part of the file is refused or FAILs DRC, measured). And every connector lies wholly on the board, but a plug is thicker
      than a low socket: before ordering, the board's edge has to move in to the socket's `PCB Edge` mark (the line says how far)
-     or, without one, to its face; where other parts stand in that strip, a notch at the socket does it.
+     or, without one, to its face, about 0.5 mm further in than the line says, which counts to the free space around the socket;
+     where other parts stand in that strip, a notch at the socket does it.
   Where the line says `does not show which way it opens`, look at `board_top.png` and change the connector's line in `fixed`
   yourself: `x_mm`, `y_mm` are the footprint's origin (pin 1 of a header or terminal, the middle of most SMD connectors), about
   which `rotation_deg` turns it counter-clockwise in that picture. A part beyond the outline is named (`lie outside`).
@@ -403,6 +405,9 @@ For a board with an IC, or a transistor that switches a coil:
   entries (measured: 4 to 5 mm instead of 60). The schematic stays the same, byte for byte (measured on two designs). A
   board of 4 cm2 or more gets four M3 mounting holes, also as H1 to H4 in the BOM: tell the user with the table. It can need
   more room than the default (measured: 31 x 26 mm against 27 x 15 mm): when the size matters, let the user choose.
+- Where a `constraint not met` line stays (measured: a bypass capacitor 10 mm from its IC, 3 mm aimed at), move that part in the
+  `board.json` of `--pictures`, which has the place of every part, and go on as under "Openings", step 1. Two parts that do not
+  fit are named with their outlines in mm (`fixed parts overlap`).
 - It places nothing beside `board.fixed` or `pack_regions` (the user gave a connector's place): leave the answer out then, and
   fix the IC and its bypass capacitors there as well.
 

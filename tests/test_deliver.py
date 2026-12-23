@@ -597,7 +597,7 @@ class WaveformTest(unittest.TestCase):
             self.assertIn("spice/response/demo.ac.raw", html)
             self.assertIn(deliver.TEXT[lang]["x_freq"], html)
             self.assertIn("|v(out)|", html)
-            self.assertIn(">100<", html)  # the middle tick of a logarithmic axis from 10 to 1000
+            self.assertIn(">100 Hz<", html)  # the middle tick of a logarithmic axis from 10 to 1000
 
     def test_a_dc_sweep_is_a_sweep_and_not_a_frequency(self) -> None:
         # "characteristic" holds the letters "ac"; a sweep from below zero has no logarithmic axis at all
@@ -605,7 +605,7 @@ class WaveformTest(unittest.TestCase):
         html = self.drawn({"id": "dc", "kind": "dc"}, raw)
         self.assertIn("Sweep: v-sweep", html)
         self.assertNotIn("Frequency", html)
-        self.assertIn(">-1<", html)
+        self.assertIn(">-1 V<", html)
 
     def test_a_transient_has_a_time_axis(self) -> None:
         html = self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", "v(out)"], [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]]))
@@ -624,7 +624,8 @@ class WaveformTest(unittest.TestCase):
         self.assertIn(">v(sw)<", volts)
         self.assertNotIn("i(vcoil)", volts)
         self.assertIn("onoff (A)", amperes)
-        self.assertIn(">0.0735<", amperes)  # the axis ends 5 % above 0.07 A, not above 12 V
+        self.assertIn(">60 mA<", amperes)
+        self.assertNotIn(">80 mA<", amperes)  # the axis ends 5 % above 0.07 A, not above 12 V
 
     def test_a_short_peak_of_a_long_run_stays_in_the_picture(self) -> None:
         rows = [[i * 1e-6, 0.0, 1.0] for i in range(5000)]
@@ -634,8 +635,25 @@ class WaveformTest(unittest.TestCase):
         self.assertEqual(points, sorted(points))
         self.assertLess(len(points), 1100)
         html = self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", "v(out)"], [r[:2] for r in rows]))
-        self.assertIn(">9.45<", html)  # the axis still reaches the peak
+        self.assertIn(">8 V<", html)  # the axis still reaches the peak
+        self.assertAlmostEqual(min(float(point.split(",")[1]) for point in re.search(r'points="([^"]+)"', html).group(1).split()), 44 + 216 * 0.45 / 9.9, delta=0.1)
         self.assertIn("of every 5 points", html)
+
+    def test_the_axes_are_numbered_with_round_numbers_and_zero(self) -> None:
+        for low, high, wanted in ((-1.49, 1.6, ["-1 V", "0 V", "1 V"]), (0, 0.0735, ["0 V", "20 mV", "40 mV", "60 mV"]), (2.7e-6, 1.01e-5, ["4 µV", "6 µV", "8 µV", "10 µV"]),
+                                  (4.999, 5.0012, ["4.999 V", "4.9995 V", "5 V", "5.0005 V", "5.001 V"]), (0.5, 1500, ["200 V", "400 V", "600 V", "800 V", "1 kV", "1.2 kV", "1.4 kV"])):
+            ticks = deliver.round_ticks(low, high)
+            self.assertEqual([deliver.with_prefix(tick, "V", ticks[1] - ticks[0]) for tick in ticks], wanted)
+        for low, high, wanted in ((10, 1000, ["10 Hz", "100 Hz", "1 kHz"]), (100, 300, ["100 Hz", "200 Hz"]), (1000, 1100, ["1 kHz", "1.02 kHz", "1.04 kHz", "1.06 kHz", "1.08 kHz", "1.1 kHz"]),
+                                  (1e-2, 1e9, ["10 mHz", "1 Hz", "100 Hz", "10 kHz", "1 MHz", "100 MHz"])):
+            self.assertEqual([deliver.with_prefix(10 ** tick, "Hz") for tick in deliver.decade_ticks(math.log10(low), math.log10(high))], wanted)
+        svg = deliver.waveform_svg("t", "Time (s)", [0.0, 0.0021], [("a", [-0.2, 0.2])], False, ("s", "V"))
+        self.assertEqual(re.findall(r">(-?[\d.]+ [a-zµ]*[sV])<", svg), ["-200 mV", "-100 mV", "0 V", "100 mV", "200 mV", "0 s", "500 µs", "1 ms", "1.5 ms", "2 ms"])
+
+    def test_an_operating_point_is_a_table_with_units(self) -> None:
+        raw = raw_text("Operating Point", ["v(out)", "i(vusb)", "v#branch", "v(hp)"], [[3.300125, -0.0113265, 2.5e-5, -7.2e-78]])
+        self.assertEqual(re.findall(r'<td class="k">([^<]*)</td><td>([^<]*)</td>', self.drawn({"id": "bias", "kind": "op"}, raw)),
+                         [("v(out)", "3.30012 V"), ("i(vusb)", "-11.3265 mA"), ("v#branch", "25 µA"), ("v(hp)", "0 V")])
 
     def test_a_logarithmic_axis_without_positive_points_is_drawn_linear(self) -> None:
         self.assertIn("<polyline", deliver.waveform_svg("t", "x", [-1.0, 0.0], [("a", [1.0, 2.0])], True))
@@ -1059,7 +1077,7 @@ class CopiedValuesTest(unittest.TestCase):
             detail = deliver.detail_html(project, "demo", ir, STAGES, "en", {})[0]
         self.assertIn('<td class="k">5 V</td><td class="k">4.98</td><td class="PASS">PASS</td>', summary)  # nominal, measured, verdict
         self.assertIn('<td class="k">5 V</td><td class="k">-</td><td class="no record">no record</td>', summary)  # v_rise was never judged
-        self.assertIn('<td class="k">v(vout)</td><td>5</td>', summary)  # the operating point's own value
+        self.assertIn('<td class="k">v(vout)</td><td>5 V</td>', summary)  # the operating point's own value
         self.assertEqual(summary.count('<td class="k">DRC</td><td><span class="FAIL">FAIL</span>'), 2)  # at a glance, PCB
         self.assertIn('<td class="k">R1</td><td class="k">14k</td>', summary)
         self.assertIn("<td>5 V</td><td>user_requirement</td>", detail)

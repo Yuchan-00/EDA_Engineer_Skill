@@ -525,9 +525,37 @@ def raw_name(vector: str, names: list[str]) -> str | None:
 WAVE_COLORS = ("#2a78d6", "#eb6834", "#1baf7a", "#9b59b6", "#c9a200", "#555555")
 
 
-def waveform_svg(title: str, x_label: str, xs: list[float], series: list[tuple[str, list[float]]], log_x: bool) -> str:
-    """A line chart of ``series`` over ``xs`` as an SVG element (axes with five ticks each, a legend); no smoothing, no fitting."""
-    w, h, left, right, top, bottom = 680.0, 300.0, 64.0, 16.0, 44.0, 40.0
+def round_ticks(low: float, high: float) -> list[float]:
+    """Three to eight round numbers between ``low`` and ``high``, 1, 2 or 5 (or ten times that) apart: zero, where it lies between them, is one."""
+    step = 10 ** math.floor(math.log10((high - low) / 3))
+    step *= next(k for k in (5, 2, 1) if k * step <= (high - low) / 3 * (1 + 1e-9))
+    return [n * step for n in range(math.ceil(low / step - 1e-9), math.floor(high / step + 1e-9) + 1)]
+
+
+def decade_ticks(low: float, high: float) -> list[float]:
+    """The powers of ten between 10**low and 10**high as exponents, every second or third one of many, and with 2 and 5 between a few; round
+    numbers where there is none."""
+    whole = list(range(math.ceil(low - 1e-9), math.floor(high + 1e-9) + 1))
+    if len(whole) > 2:
+        return [float(n) for n in whole if n % math.ceil(len(whole) / 7) == 0]
+    some = [n + math.log10(k) for n in range(math.floor(low), math.ceil(high) + 1) for k in (1, 2, 5) if low - 1e-9 <= n + math.log10(k) <= high + 1e-9]
+    return some if len(some) > 1 else [math.log10(x) for x in round_ticks(10 ** low, 10 ** high)]
+
+
+def with_prefix(value: float, unit: str, step: float = 0.0, digits: int = 4) -> str:
+    """A number as a person writes it: 0.012 A is 12 mA. With as many digits as it takes to tell it from the next one on an axis, ``step`` away."""
+    power = 0
+    if value and unit and 1e-15 <= abs(value) < 1e12:
+        power = math.floor(math.log10(abs(value)) / 3 + 1e-9)
+    if value and step:
+        digits = max(digits, math.floor(math.log10(abs(value)) + 1e-9) - math.floor(math.log10(step) + 1e-9) + 1)
+    return f"{value / 1000 ** power:.{digits}g} {'fpnµm kMG'[power + 5].strip()}{unit}".strip()
+
+
+def waveform_svg(title: str, x_label: str, xs: list[float], series: list[tuple[str, list[float]]], log_x: bool, units: tuple[str, str] = ("", "")) -> str:
+    """A line chart of ``series`` over ``xs`` as an SVG element (axes with round numbers in the ``units`` of x and y, a legend); no smoothing,
+    no fitting."""
+    w, h, left, right, top, bottom = 680.0, 300.0, 64.0, 24.0, 44.0, 40.0
     log_x = log_x and sum(1 for x in xs if x > 0) >= 2  # nothing to place on a logarithmic axis: a linear one
     if log_x:
         keep = [i for i, x in enumerate(xs) if x > 0]
@@ -543,10 +571,13 @@ def waveform_svg(title: str, x_label: str, xs: list[float], series: list[tuple[s
     sy = lambda y: h - bottom - (y - y0) / (y1 - y0) * (h - top - bottom)  # noqa: E731
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 {w:g} {h:g}" role="img" font-size="10" fill="#222"><title>{esc(title)}</title>',
            f'<rect x="{left}" y="{top}" width="{w - left - right}" height="{h - top - bottom}" fill="#fff" stroke="#999"/>']
-    for k in range(5):
-        yv, xv = y0 + (y1 - y0) * k / 4, x0 + (x1 - x0) * k / 4
-        out.append(f'<line x1="{left}" x2="{w - right}" y1="{sy(yv):.1f}" y2="{sy(yv):.1f}" stroke="#e3e3e3"/><text x="{left - 5}" y="{sy(yv) + 3:.1f}" text-anchor="end">{yv:.4g}</text>')
-        out.append(f'<text x="{sx(xv):.1f}" y="{h - bottom + 14}" text-anchor="middle">{(10 ** xv if log_x else xv):.4g}</text>')
+    y_ticks, x_ticks = round_ticks(y0, y1), (decade_ticks if log_x else round_ticks)(x0, x1) if x1 > x0 else [x0]
+    for yv in y_ticks:
+        out.append(f'<line x1="{left}" x2="{w - right}" y1="{sy(yv):.1f}" y2="{sy(yv):.1f}" stroke="{"#e3e3e3" if yv else "#999"}"/>'
+                   f'<text x="{left - 5}" y="{sy(yv) + 3:.1f}" text-anchor="end">{esc(with_prefix(yv, units[1], y_ticks[1] - y_ticks[0]))}</text>')
+    for xv in x_ticks:
+        name = with_prefix(10 ** xv, units[0]) if log_x else with_prefix(xv, units[0], x_ticks[-1] - x_ticks[-2] if x1 > x0 else 0)
+        out.append(f'<line x1="{sx(xv):.1f}" x2="{sx(xv):.1f}" y1="{top}" y2="{h - bottom}" stroke="#e3e3e3"/><text x="{sx(xv):.1f}" y="{h - bottom + 14}" text-anchor="middle">{esc(name)}</text>')
     out.append(f'<text x="{(left + w - right) / 2:.1f}" y="{h - 6}" text-anchor="middle">{esc(x_label)}</text><text x="{left}" y="16" font-size="12" font-weight="600">{esc(title)}</text>')
     for i, (name, ys) in enumerate(series):
         color = WAVE_COLORS[i % len(WAVE_COLORS)]
@@ -595,8 +626,10 @@ def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covere
         if spice is not None and "sha256:" + file_sha256(path) not in of_run:
             parts.append(f'<p class="d-note">{esc(t["old_raw"].format(a=ident, f=shown))}</p>')
         names, rows = raw["names"], raw["rows"]
-        if len(rows) < 2:  # an operating point: nothing to draw, the numbers themselves
-            parts.append(f'<p class="small">{esc(t["op_note"].format(a=ident, f=shown))}</p>' + table([t["vector"], t["value"]], [[key_cell(n), esc(f"{v:.6g}")] for n, v in list(zip(names, rows[0]))[:40]]))
+        if len(rows) < 2:  # an operating point: nothing to draw, the numbers themselves; what a solver leaves of zero, such as 1e-78 V, is zero
+            cells = [[key_cell(n), esc(with_prefix(v if abs(v) >= 1e-15 else 0.0, "A" if n.startswith("i(") or n.endswith("#branch") else "V", digits=6))]
+                     for n, v in list(zip(names, rows[0]))[:40]]
+            parts.append(f'<p class="small">{esc(t["op_note"].format(a=ident, f=shown))}</p>' + table([t["vector"], t["value"]], cells))
             continue
         if any(re.search(rf"해석 {re.escape(ident)}(?: \(|$)", title) for title in covered):
             continue
@@ -615,7 +648,7 @@ def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covere
         for unit, group in groups:  # a current of milliamperes is a flat line on an axis of volts: a chart of its own
             if group:  # an ac vector is drawn as its magnitude
                 series = [(f"|{n}|" if raw["complex"] else n, [r[names.index(n)] for r in shown_rows]) for n in group]
-                charts += waveform_svg(f'{t["wave"]} — {ident} ({unit})', x_label, xs, series, log_x)
+                charts += waveform_svg(f'{t["wave"]} — {ident} ({unit})', x_label, xs, series, log_x, ({"ac": "Hz", "tran": "s"}.get(kind) or {"v-sweep": "V", "i-sweep": "A"}.get(names[0], ""), unit))
         parts.append(f"<figure>{charts}<figcaption>{esc(caption)}</figcaption></figure>")
     return "".join(parts)
 

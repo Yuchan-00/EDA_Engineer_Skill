@@ -69,16 +69,19 @@ How to divide:
   half bridges or two amplifiers, as blocks of their own that follow each other, small ones, such as the filters of three sensors at
   one connector, together in one.
 - The sheets print what the design file says. `"value": "PUMP"` beside a connector tells the reader what `J2` is; without such a value
-  the text of its `in` or `out` is printed. A supply net has `"kind": "power"` there: that is what makes it a symbol at every pin and a
-  red arrow on the main sheet. A block that only measures a supply gets it as a signal, with the number of the sheet it comes from.
+  the text of its `in` or `out` is printed. A supply net has `"kind": "power"` there: that is what makes it a symbol at every pin. On
+  the main sheet the supplies on the way from an input of the board to what leaves it are red arrows; one that only feeds the chips of
+  several blocks is named in their boxes. A block that only measures a supply gets it as a signal, with the number of its sheet.
+- A bypass capacitor is drawn beside the IC that `topology.pin_associations` names for it, else beside the only one of its block.
 
 ## Look at every sheet, then change the file
 
 - Main sheet: does every arrow go from the source to the user? A line without a head means that the connections do not tell: name the
   block in `from`. Can someone who does not know the circuit say what each block does, and what is plugged in where?
 - Circuit sheets: can the signal be followed from left to right, does a transistor or a LED stand the way it is usually drawn, does a
-  wire go a long way round? Then `try` another arrangement; the others stay as they are. A crowded sheet is divided into two blocks. On
-  a sheet with several stages (protection, divider, filter, latch) every stage has its `captions`, with the number that was chosen for it.
+  wire go a long way round? Then `try` another arrangement; the others stay as they are. When the same one comes back, the search found
+  none better: divide the block otherwise. A crowded sheet is divided into two blocks. On a sheet with several stages (protection,
+  divider, filter, latch) every stage has its `captions`, with the number that was chosen for it.
 - A `note:` line names what the script could not solve: a text that touches something, or `captions` that found no room beside their
   parts (`try`, or fewer words), nets without a source (`from`), connectors that no block names (`in`, `out`), a supply that cannot be a
   symbol, more blocks than the main sheet holds.

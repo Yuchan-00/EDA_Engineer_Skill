@@ -683,24 +683,28 @@ def plugs(design: Design, plan: Plan) -> tuple:
 
 def feeders(design: Design, plan: Plan) -> dict:
     """``{net of kind power: (the part that feeds it, the net before that part or None)}``, followed from the outputs of regulators
-    and from the connectors that bring a supply in, through fuses, diodes, coils, shunts and transistors."""
+    and from the connectors that bring a supply in, through fuses, diodes, coils, shunts and transistors. Between a fuse and a switch
+    may be a net that the file calls a signal: it is passed, not told."""
     into, out = plugs(design, plan)
     power = {net for net, kind in design.kinds.items() if kind == "power"}
     found: dict = {}
 
     def follow() -> None:
-        todo = list(found)
+        todo, passed = [(net, net) for net in found], set()  # a net, and the last supply before it
         while todo:
-            net = todo.pop(0)
+            net, supply = todo.pop(0)
             for ref, _ in design.nets[net]:
-                pins = design.shapes[design.parts[ref].symbol].pins
-                if re.match(r"(F|D|L|FB|R|RS|Q|SW|S|K|JP)\d", ref) is None or len(pins) > 4:
+                pins, series = design.shapes[design.parts[ref].symbol].pins, re.match(r"(F|D|L|FB|SW|S|K|JP)\d", ref) is not None
+                if len(pins) > 4 or not series and (net not in power or re.match(r"(R|RS|Q)\d", ref) is None):
                     continue
                 for pin in pins:
                     other = design.net_of.get((ref, pin.number))
                     if other in power and other not in found:
-                        found[other] = ref, net
-                        todo.append(other)
+                        found[other] = ref, supply
+                        todo.append((other, other))
+                    elif series and design.kinds.get(other or "") == "signal" and other not in passed:
+                        passed.add(other)
+                        todo.append((other, supply))
 
     for (ref, number), kind in design.types.items():
         net = design.net_of.get((ref, number))
@@ -873,7 +877,30 @@ def sheet_of(design: Design, page: Page, pages: list, rails: dict, origin: dict,
     names = measured(design) | {net for net in wired if design.kinds[net] == "power"}
     also = {net for net in wired if any(design.is_connector(ref) for ref, _ in design.nets[net]) and telling(design, net)}
     return lay.Sheet(parts, roles, ways, flags, sides, high, leads, names, low, paths_of(design, rails, felt), {net: ref for net, (ref, _) in feeds.items()}, also, mates,
-                     homes if len(set(homes.values())) > 1 else {}, page.again)
+                     homes if len(set(homes.values())) > 1 else {}, page.again, served(design, homes, roles))
+
+
+def served(design: Design, homes: dict, roles: dict) -> dict:
+    """``{bypass capacitor: (chip, the pin of it at that supply)}`` for the capacitors of a sheet with a symbol of a supply and one of ground:
+    as the design file associates them, else the only chip of their block that this supply feeds, or the only transistor there. ``homes``: the
+    parts of the sheet and their blocks."""
+    found: dict = {}
+    pins = {ref: design.shapes[design.parts[ref].symbol].pins for ref in homes}
+    for entry in (design.ir.get("topology") or {}).get("pin_associations") or ():
+        small, chip = ((entry[end]["component_ref"], entry[end]["pin_number"]) for end in ("terminal", "ic_pin"))
+        if small[0] in homes and chip[0] in homes and roles.get(design.net_of.get(small, "")) in ("supply", "negative") and design.net_of.get(chip) == design.net_of[small]:
+            found.setdefault(small[0], chip)
+    for ref, block in homes.items():
+        ends = {roles[net] for net in {design.net_of.get((ref, p.number)) for p in pins[ref]} if net}
+        if ref[0] != "C" or not design.shapes[design.parts[ref].symbol].two_ended or "ground" not in ends or not ends & {"supply", "negative"}:
+            found.pop(ref, None)
+        elif ref not in found:
+            supply = next(net for net in (design.net_of[(ref, p.number)] for p in pins[ref]) if roles[net] != "ground")
+            there = [pin for pin in design.nets[supply] if homes.get(pin[0]) == block and not design.is_connector(pin[0]) and len(pins[pin[0]]) > 2]
+            fed = dict([pin for pin in there if design.types[pin] in ("power_in", "power_out")] or there)
+            if len(fed) == 1:
+                found[ref], = fed.items()
+    return found
 
 
 def telling(design: Design, net: str) -> bool:

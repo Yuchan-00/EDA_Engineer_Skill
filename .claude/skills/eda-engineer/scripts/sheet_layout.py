@@ -323,7 +323,8 @@ class Sheet:
 
     def __init__(self, parts: dict, roles: dict, ways: dict | None = None, flags: set | None = None, sides: dict | None = None, high: set | None = None,
                  leads: dict | None = None, names: set | None = None, low: set | None = None, paths: Paths | None = None,
-                 feeds: dict | None = None, also: set | None = None, mates: dict | None = None, homes: dict | None = None, again: int = 1) -> None:
+                 feeds: dict | None = None, also: set | None = None, mates: dict | None = None, homes: dict | None = None, again: int = 1,
+                 serves: dict | None = None) -> None:
         self.parts, self.roles, self.ways, self.flags = parts, roles, ways or {}, flags or set()
         self.leads = leads or {}  # port -> the numbers of the other sheets it is on, as printed beside its label
         self.names = names or set()  # wired nets whose name the reader wants to find
@@ -332,6 +333,7 @@ class Sheet:
         self.sides = sides or {}  # connector -> LEFT or RIGHT, where it had better stand
         self.mates = mates or {}  # connector -> another one for the same thing, such as the two wires of a battery
         self.homes = homes or {}  # part -> its block, where several blocks share the sheet: their parts keep together
+        self.serves = serves or {}  # bypass capacitor, only symbols at its ends -> (the chip it belongs to, the supply pin of that)
         self.high = high or set()  # nets on the level of a supply, drawn as wires or not
         self.low = low or set()  # nets on the level of ground: the return path through a protection circuit belongs to them
         self.paths = paths or Paths([], {}, {})
@@ -951,7 +953,7 @@ def reduce_two(sheet: Sheet, refs: list) -> tuple:
     while True:
         pairs: dict = {}
         for two in links:
-            pairs.setdefault(tuple(sorted((two.a, two.b))), []).append(two)
+            pairs.setdefault((*sorted((two.a, two.b)), sheet.serves.get(two.refs()[0], ("",))[0]), []).append(two)
         group = next((g for g in pairs.values() if len(g) > 1), None)
         if group:
             a, b = group[0].a, group[0].b
@@ -1957,9 +1959,9 @@ SHORTER, LONGER = (35.0, 1.5), (8.0, 0.6)
 
 
 def one_try(job: tuple) -> Drawing | None:
-    """One search for a group of items joined by wires: ``job`` is ``(sheet, items, seed, places to go on from or None)``. Without
+    """One search for a group of items joined by wires: ``job`` is ``(sheet, items, seed, places to go on from or None, STEPS)``. Without
     a seed the places are taken as they are; None when the group does not fit on them."""
-    sheet, items, seed, at = job
+    sheet, items, seed, at, (few, each) = job
     try:
         channels = channels_of(sheet, items)
         homes = {home: [i for i, item in enumerate(items) if {sheet.homes.get(ref) for ref in item.refs} == {home}] for home in dict.fromkeys(sheet.homes.values())}
@@ -1969,7 +1971,7 @@ def one_try(job: tuple) -> Drawing | None:
         if seed is None:
             return None
         raise
-    steps = STEPS[0] + STEPS[1] * len(items)
+    steps = few + each * len(items)
     if seed is None:
         place.refresh()
     else:
@@ -2007,7 +2009,7 @@ def one_try(job: tuple) -> Drawing | None:
 def search(groups: list, run) -> list:
     """The drawings of every ``(sheet, items, starts)``, the best first: many short searches, or a longer one from each of ``starts``.
     ``run`` is ``map`` or that of a pool of processes; the result does not depend on it."""
-    jobs = [(i, (sheet, items, seed, at)) for i, (sheet, items, starts) in enumerate(groups) for seed, at in starts]
+    jobs = [(i, (sheet, items, seed, at, STEPS)) for i, (sheet, items, starts) in enumerate(groups) for seed, at in starts]
     jobs.sort(key=lambda j: -len(j[1][1]))  # the longest first, so that none is left alone at the end
     found: list = [[] for _ in groups]
     for (i, _), drawing in zip(jobs, run(one_try, [job for _, job in jobs])):
@@ -2220,7 +2222,59 @@ def in_columns(drawings: list, columns: int, gap: int) -> Drawing:
     return whole
 
 
-def pack(sheet: Sheet, kinds: list, pairs: list, wide: int, high: int, corner: tuple, gap: int = 8) -> Drawing:
+ASIDE = 36  # nodes from the supply symbol of a chip to that of its bypass capacitor at most, one up or down counted as two
+
+
+def at_their_chips(sheet: Sheet, kinds: list, wide: int, high: int) -> list:
+    """``kinds`` with the bypass capacitors that nothing but symbols joins to their chip beside the supply symbol of that chip, best with
+    nothing between the two, in one drawing with it. One that finds no room there stays a drawing of its own."""
+    kinds = [list(kind) for kind in kinds]
+    for one in sorted((d for kind in kinds for d in kind if {ref for ref, *_ in d.shape.parts} <= set(sheet.serves)), key=lambda d: natural(d.shape.parts[0][0])):
+        chip, number = sheet.serves[one.shape.parts[0][0]]
+        found = next(((kind, i, part) for kind in kinds for i, d in enumerate(kind) for part in d.shape.parts if part[0] == chip), None)
+        if found is None:
+            continue
+        kind, i, (_, x, y, rot, mirror) = found
+        host, net, (end, _) = kind[i], sheet.parts[chip].nets[number], sheet.parts[chip].symbol.placed(rot, mirror)[0][number]
+        at = min(((a, b) for n, _, a, b, _ in host.shape.rails if n == net), key=lambda p: abs(p[0] - x - end[0]) + abs(p[1] - y - end[1]), default=None)
+        if at is None:
+            continue
+        drawn = host.shape.solid | host.shape.print | {node for _, *line in host.wires for node in run_of(*line)}
+        busy = {(a + dx, b + dy) for a, b in drawn for dx in range(-2, 3) for dy in range(-2, 3)}
+        own, (cx, cy) = one.shape.solid | one.shape.print, next((a, b) for n, _, a, b, _ in one.shape.rails if n == net)
+        best = None
+        for far, sx, sy in sorted((abs(sx) + 2 * abs(sy), sx, sy) for sx in range(-ASIDE, ASIDE + 1) for sy in range(-ASIDE // 2, ASIDE // 2 + 1)
+                                  if (at[0] + sx - cx) % 2 == (at[1] + sy - cy) % 2 == 0 and abs(sx) + 2 * abs(sy) <= ASIDE):
+            if best and far >= best[0]:
+                break
+            dx, dy = at[0] + sx - cx, at[1] + sy - cy
+            left, top = min(0, dx), min(0, dy)
+            size = max(host.size[0], dx + one.size[0]) - left, max(host.size[1], dy + one.size[1]) - top
+            if size[0] > wide or size[1] > high or any((a + dx, b + dy) in busy for a, b in own):
+                continue
+            steps = max(abs(sx), abs(sy))
+            far += 12 * any((round(at[0] + sx * k / steps), round(at[1] + sy * k / steps)) in drawn for k in range(3, steps))
+            if best is None or far < best[0]:
+                best = far, dx, dy, left, top, size
+        if best:
+            _, dx, dy, left, top, size = best
+            kind[i] = host.moved(-left, -top)
+            kind[i].add(one.moved(dx - left, dy - top))
+            kind[i].size = size
+            kinds = [[d for d in k if d is not one] for k in kinds]
+    return [kind for kind in kinds if kind]
+
+
+def pack(sheet: Sheet, kinds: list, pairs: list, wide: int, high: int, corner: tuple) -> Drawing:
+    """The groups on the sheet, with the bypass capacitors at their chips unless that makes the whole too large for it."""
+    if sheet.serves:
+        whole = packed(sheet, at_their_chips(sheet, kinds, wide, high), pairs, wide, high, corner)
+        if whole.size[0] <= wide and whole.size[1] <= high:
+            return whole
+    return packed(sheet, kinds, pairs, wide, high, corner)
+
+
+def packed(sheet: Sheet, kinds: list, pairs: list, wide: int, high: int, corner: tuple, gap: int = 8) -> Drawing:
     """The groups on the sheet, ``kinds`` with the equal ones together: the largest first, every other where the whole stays small, and
     the whole in the middle; the flags ``pairs`` in a row below it at the left, or where a tall circuit leaves room for them."""
     row, foot, line = Shape(), 0, 0

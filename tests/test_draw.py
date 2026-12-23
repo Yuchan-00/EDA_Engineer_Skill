@@ -406,12 +406,15 @@ class Sheets(DrawTest):
 
     def test_the_same_files_every_time_also_on_several_cores(self) -> None:
         project, blocks = make_project(self.tmp, AMPLIFIER), self.blocks(AMPLIFIER_BLOCKS, pages="each")
-        first = draw.make(project, self.tmp / "a", blocks)
-        with mock.patch.object(draw.os, "cpu_count", lambda: 2):
-            second = draw.make(project, self.tmp / "b", blocks)
-        self.assertEqual([p.name for p in first["files"]], [p.name for p in second["files"]])
-        for one, two in zip(first["files"], second["files"]):
-            self.assertEqual(one.read_bytes(), two.read_bytes(), one.name)
+        first, pool = draw.make(project, self.tmp / "a", blocks), draw.ProcessPoolExecutor
+        for way in multiprocessing.get_all_start_methods():  # a helper that starts anew, as on Windows, has nothing but what it is given
+            helpers = mock.Mock(side_effect=lambda count, initializer: pool(count, initializer=initializer, mp_context=multiprocessing.get_context(way)))
+            with self.subTest(way), mock.patch.object(draw.os, "cpu_count", lambda: 2), mock.patch.object(draw, "ProcessPoolExecutor", helpers):
+                second = draw.make(project, self.tmp / way, blocks)
+                self.assertTrue(helpers.called)
+                self.assertEqual([p.name for p in first["files"]], [p.name for p in second["files"]])
+                for one, two in zip(first["files"], second["files"]):
+                    self.assertEqual(one.read_bytes(), two.read_bytes(), one.name)
         with mock.patch.object(draw, "ProcessPoolExecutor", side_effect=OSError("no processes here")), mock.patch.object(draw.os, "cpu_count", lambda: 2):
             third = draw.make(project, self.tmp / "c", blocks)
         self.assertEqual(first["main"].read_bytes(), third["main"].read_bytes())
@@ -513,6 +516,21 @@ class Sheets(DrawTest):
         self.assertSameCircuit(project, made["main"])
         logic = draw.parse((self.tmp / "out" / "logic.kicad_sch").read_text(encoding="utf-8"))  # what is only measured comes in at a label, which tells the sheet it comes from
         self.assertEqual([[p[2] for p in draw.kids(label, "property")] for label in draw.kids(logic, "global_label") if label[1] == "+BAT"], [["(2)"]])
+
+    def test_a_supply_is_followed_through_a_fuse_and_a_switch(self) -> None:
+        plug = "Connector_Generic:Conn_01x02"
+        parts = {"J1": (plug, "ADAPTER", ["VIN", "GND"]), "F1": ("Device:R", "1 A", ["VIN", "FUSED"]), "D1": ("Device:LED", "DIODE", ["+5V", "FUSED"]), "C1": ("Device:C", "10u", ["+5V", "GND"]),
+                 "R1": ("Device:R", "10k", ["FUSED", "+3V"]), "R2": ("Device:R", "10k", ["+3V", "GND"]), "U1": ("Logic:GATE", "LOGIC", ["IN", "GND", "OUT", "+5V", "GND"]),
+                 "J2": ("Connector_Generic:Conn_01x03", "SENSOR", ["IN", "+3V", "GND"]), "J3": (plug, "LAMP", ["OUT", "GND"])}
+        blocks = [{"id": "supply", "title": "Supply", "in": ["Adapter (J1)"], "parts": ["J1", "F1", "D1", "C1"]}, {"id": "logic", "title": "Logic", "in": ["Sensor (J2)"], "out": ["Lamp (J3)"], "parts": ["R1", "R2", "U1", "J2", "J3"]}]
+        for middle, before, third in (("FUSED", "VIN", "J2"), ("+5F", "+5F", "R1")):  # the net between them a signal, as ai-eda takes most names, or a supply
+            with self.subTest(middle):
+                own = {ref: (symbol, value, [middle if net == "FUSED" else net for net in nets]) for ref, (symbol, value, nets) in parts.items()}
+                design = draw.read_design(make_project(self.tmp, own, name=f"by_{before[-3:].lower()}"))
+                plan = draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Lamp", "blocks": blocks, "pages": "each"}), design)
+                fed = draw.feeders(design, plan)
+                self.assertEqual((fed["VIN"], fed["+5V"], fed["+3V"][0]), (("J1", None), ("D1", before), third))  # from a signal, a resistor leads to no supply
+                self.assertEqual([(b.kind, b.source, b.targets) for b in draw.Book(design, plan, "en").bundles() if "+5V" in b.names], [("supply", "supply", ["logic"])])
 
     def test_the_pins_that_tell_a_charger_what_is_plugged_in_make_no_signal_of_a_supply(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x05", "USB-C", ["VIN", "CC1", "CC2", "SHIELD", "GND"]), "R1": ("Device:R", "5.1k", ["CC1", "GND"]), "R2": ("Device:R", "5.1k", ["CC2", "GND"]),
@@ -696,6 +714,50 @@ class Looks(DrawTest):
         self.assertTrue(found)
         for pairs in found:
             self.assertTrue({("D1", "U1"), ("C1", "U1")} <= set(pairs), pairs)  # also where a lamp leads from its output back to that supply
+
+    def test_a_bypass_capacitor_stands_at_the_supply_pin_of_its_chip(self) -> None:
+        def two(name: str, value: str, net: str) -> dict:
+            return {name: ("Connector_Generic:Conn_01x02", value, [net, "GND"])}
+
+        parts = {**two("J1", "5 V", "+5V"), "C9": ("Device:C", "100u", ["+5V", "GND"]), **two("J2", "IN", "IN"), "U1": ("Logic:GATE", "GATE", ["IN", "IN", "MID", "+5V", "GND"]),
+                 "R1": ("Device:R", "10k", ["MID", "END"]), "U2": ("Logic:GATE", "GATE", ["END", "END", "OUT", "+5V", "GND"]), **two("J3", "OUT", "OUT"),
+                 "C1": ("Device:C", "100n", ["+5V", "GND"]), "C2": ("Device:C", "100n", ["GND", "+5V"])}
+        blocks = [{"id": "supply", "title": "Supply", "in": ["Adapter (J1)"], "parts": ["J1", "C9"]},
+                  {"id": "logic", "title": "Logic", "in": ["In (J2)"], "out": ["Out (J3)"], "parts": ["J2", "U1", "R1", "U2", "J3", "C1", "C2"]}]
+        project = make_project(self.tmp, parts)
+        file = self.blocks({"format": draw.FORMAT, "title": "Logic", "blocks": blocks, "pages": "each"})
+        self.assertEqual(self.drawn(project, file), (True, None))  # nothing tells whose they are: side by side
+        ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+        pins = [(("C1", "2"), ("U1", "5")), (("C1", "1"), ("U2", "4")), (("C2", "2"), ("U1", "4")), (("R1", "2"), ("U2", "1")), (("C9", "1"), ("U1", "4"))]  # by what is written last, not by the numbers
+        ir["topology"]["pin_associations"] = [{end: {"component_ref": ref, "pin_number": pin} for end, (ref, pin) in zip(("terminal", "ic_pin"), pair)} for pair in pins]
+        (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+        self.assertEqual(self.drawn(project, file), (False, {"C1": "U2", "C2": "U1"}))
+
+    def drawn(self, project: Path, file: Path) -> tuple:
+        """Whether C1 and C2 of the test above stand side by side, and the chip beside which each of them stands."""
+        made = draw.make(project, self.tmp / "out", file)
+        self.assertEqual(made["problems"], [])
+        self.assertSameCircuit(project, made["main"])
+        at, _ = self.placed(self.tmp / "out" / "logic.kicad_sch")
+        near = {c: {u: abs(at[c][0] - at[u][0]) + abs(at[c][1] - at[u][1]) for u in ("U1", "U2")} for c in ("C1", "C2")}
+        chips = {c: min(far, key=far.get) for c, far in near.items() if min(far.values()) < lay.ASIDE + 10}
+        beside = at["C1"][1] == at["C2"][1] and abs(at["C1"][0] - at["C2"][0]) < 16
+        return beside, None if beside else chips
+
+    def test_whose_bypass_capacitor_it_is_when_the_design_file_does_not_say(self) -> None:
+        plug, cap, gate = "Connector_Generic:Conn_01x02", "Device:C", "Logic:GATE"
+        parts = {"J1": (plug, "5 V", ["+5V", "GND"]), "C1": (cap, "10u", ["+5V", "GND"]),  # nobody's: the block has a connector only
+                 "U1": (gate, "GATE", ["IN", "IN", "ON", "+5V", "GND"]), "R1": ("Device:R", "10k", ["+5V", "IN"]), "C2": (cap, "100n", ["+5V", "GND"]), "C3": (cap, "1n", ["IN", "GND"]),  # the only chip; a filter
+                 "Q1": ("Transistor_FET:Q_NMOS", "FET", ["ON", "+5V", "OUT"]), "C4": (cap, "10u", ["GND", "+5V"]), "J2": (plug, "OUT", ["OUT", "GND"]),  # the only transistor
+                 "U2": (gate, "GATE", ["OUT", "OUT", "A", "+5V", "GND"]), "U3": (gate, "GATE", ["A", "A", "B", "+5V", "GND"]), "C5": (cap, "100n", ["+5V", "GND"]), "J3": (plug, "B", ["B", "GND"])}  # one of two
+        blocks = [{"id": name, "title": name, "parts": refs.split()} for name, refs in (("supply", "J1 C1"), ("logic", "U1 R1 C2 C3"), ("switch", "Q1 C4 J2"), ("two", "U2 U3 C5 J3"))]
+        design = draw.read_design(make_project(self.tmp, parts))
+        for pages in ("each", [["supply"], ["logic", "switch", "two"]]):
+            book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Logic", "blocks": blocks, "pages": pages}), design), "en")
+            found: dict = {}
+            for sheet in book.sheets.values():
+                found.update(sheet.serves)
+            self.assertEqual(found, {"C2": ("U1", "4"), "C4": ("Q1", "2")}, pages)  # by the blocks, also where they share a sheet
 
     def test_a_label_for_another_sheet_does_not_hide_a_joint(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x02", "SENSOR", ["IN", "GND"]), "R1": ("Device:R", "1k", ["IN", "SIGNAL"]), "C1": ("Device:C", "1n", ["SIGNAL", "GND"]),
@@ -1414,7 +1476,7 @@ class Parts(unittest.TestCase):
             sizes = [(rnd.randrange(10, 215, 2), rnd.randrange(20, 140, 2)), *((rnd.randrange(8, 80, 2), rnd.randrange(8, 60, 2)) for _ in range(rnd.randrange(3)))]
             kinds = [[lay.Drawing(box(*size, parts=[(f"U{i}", 0, 0, 0, "")]), [], [], size)] for i, size in enumerate(sizes)]
             pairs = [box(17, 6, flags=[(f"N{i}", 8, 0)]) for i in range(rnd.choice((0, 1, 2, 3, 13)))]  # thirteen need a second row
-            packed = lay.pack(mock.Mock(parts=[f"U{i}" for i in range(len(sizes))], roles={}), kinds, pairs, wide, high, corner)
+            packed = lay.pack(mock.Mock(parts=[f"U{i}" for i in range(len(sizes))], roles={}, serves={}), kinds, pairs, wide, high, corner)
             if packed.size[0] > wide or packed.size[1] > high:
                 continue
             fits, two_rows = fits + 1, two_rows + (len(pairs) == 13)
@@ -1423,6 +1485,44 @@ class Parts(unittest.TestCase):
             self.assertEqual([p for p in solid if not (0 <= p[0] <= wide and 0 <= p[1] <= high) or p[0] > wide - corner[0] and p[1] > high - corner[1]], [], turn)
         self.assertGreater(fits, 120)
         self.assertGreater(two_rows, 20)
+
+    def test_capacitors_go_to_their_chips_and_touch_nothing_there(self) -> None:
+        gate, cap = (draw.read_symbol(symbol_text(name)) for name in ("Logic:GATE", "Device:C"))
+        parts = {"U1": lay.Part("U1", gate, dict(zip("12345", ("IN", "IN", "OUT", "+5V", "GND"))), "GATE"), **{f"C{n}": lay.Part(f"C{n}", cap, {"1": "+5V", "2": "GND"}, "100n 50V") for n in (1, 2, 3)}}
+        sheet = lay.Sheet(parts, {"IN": "port", "OUT": "port", "+5V": "supply", "GND": "ground"}, serves={"C1": ("U1", "4"), "C2": ("U1", "4")})
+        twos, _ = lay.reduce_two(sheet, list(parts))
+        self.assertEqual(sorted(sorted(two.refs()) for two in twos), [["C1", "C2"], ["C3"]])  # nobody says that C3 belongs there
+        rnd, joined, alone = random.Random(3), 0, 0
+        for turn in range(150):
+            def drawing(shape: lay.Shape) -> lay.Drawing:
+                x0, y0, x1, y1 = shape.extent()
+                left, top = x0 // 2 * 2, y0 // 2 * 2
+                return lay.Drawing(shape.moved(-left, -top), [], [], (x1 - left + 1, y1 - top + 1))
+
+            host = rnd.choice(lay.part_shapes(sheet, "U1")).moved(0, 0)
+            for _ in range(rnd.choice((0, 3, 12, 40))):  # what else stands around it
+                x, y = rnd.randrange(-60, 60, 2), rnd.randrange(-40, 40, 2)
+                host.solid |= {(x + i, y + j) for i in range(8) for j in range(5)}
+            chip, small = drawing(host), [drawing(lay.two_shapes(sheet, two)[0]) for two in twos]
+            wide, high = rnd.choice(((210, 132), chip.size, (chip.size[0] + 10, chip.size[1] + 14)))
+            kinds = lay.at_their_chips(sheet, [[chip], small], wide, high)
+            self.assertEqual(sorted(ref for kind in kinds for d in kind for ref, *_ in d.shape.parts), ["C1", "C2", "C3", "U1"])
+            whole = next(d for kind in kinds for d in kind if any(p[0] == "U1" for p in d.shape.parts))
+            count = len(chip.shape.solid | chip.shape.print)
+            if len(whole.shape.parts) == 1:
+                alone += 1
+                self.assertEqual(whole.size, chip.size)
+                continue
+            joined += 1
+            own = small[[["C1", "C2"] == sorted(p[0] for p in d.shape.parts) for d in small].index(True)].shape
+            nodes = whole.shape.solid | whole.shape.print
+            self.assertEqual(len(nodes), count + len(own.solid | own.print), turn)  # nothing lies on something else
+            self.assertTrue(whole.size[0] <= wide and whole.size[1] <= high and all(0 <= x <= whole.size[0] and 0 <= y <= whole.size[1] for x, y in nodes), turn)
+            rails = [(x, y) for net, _, x, y, _ in whole.shape.rails if net == "+5V"]
+            self.assertLessEqual(abs(rails[0][0] - rails[1][0]) + 2 * abs(rails[0][1] - rails[1][1]), lay.ASIDE)
+            shifts = [[one[i] - next(rail for rail in shape.rails if rail[0] == "+5V")[2 + i] for i in (0, 1)] for one, shape in zip(rails, (chip.shape, own))]
+            self.assertEqual([(a - b) % 2 for a, b in zip(*shifts)], [0, 0])  # the pins of both on one grid
+        self.assertTrue(joined > 40 and alone > 15, (joined, alone))
 
     def test_pins_of_different_length_are_not_joined_aslant(self) -> None:
         for net, role in (("GND", "ground"), ("+5V", "supply")):
