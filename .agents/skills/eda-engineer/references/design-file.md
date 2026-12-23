@@ -9,7 +9,7 @@ and the examples run with KiCad 10.0.9 and ngspice-42.
 ## The runs
 
 ```
-python <skill>/scripts/precheck.py ./hp_design.json --answer highpass_cutoff="1 kHz" --pictures ./hp_look
+python <skill>/scripts/precheck.py ./hp_design.json --answer highpass_cutoff="1 kHz" --pictures ./hp_look --blocks ./hp_blocks.json
 ai-eda new hp --dir ./hp --request "1 kHz RC high-pass"
 ai-eda run ./hp/ir.json --design ./hp_design.json --answer application="<the user's words>" --answer jurisdiction=KR --answer highpass_cutoff="1 kHz" --no-pdf
 ai-eda run ./hp/ir.json --design ./hp_design.json --answer confirm_design=yes --no-pdf
@@ -52,8 +52,8 @@ background. `--answer pcb.routing=skip` leaves the tracks out for a first look (
 | `HEAT` | an IC that feeds a net, a regulator above all. Not counted, and no check computes how hot it gets: work it out ("Heat" below) |
 | `REQUIREMENTS` | ids the file names and no `--answer` gave here: give the same answers as in the project's run |
 | `PADS` | a part whose symbol's pins are not its footprint's pads: the tool builds no board with it, so the pre-check ends after the simulation |
-| `SPICE` | every expectation with its measured value |
-| `PLACEMENT` | to look at: parts not placed, nets not routed, layers added, a distance missed, a supply capacitor no pin association places, connector pins without a printed name, where each connector opens to that is plugged or wired from the side ("Openings" below). Only `not understood` is counted: a `pcb.*` answer that did nothing |
+| `SPICE` | every expectation with its measured value, and why `domain.analog.bias` is NOT_VERIFIED |
+| `PLACEMENT` | to look at: parts not placed, nets not routed, layers added, a distance missed, a supply capacitor no pin association places, connector pins without a printed name, references the board does not print (`on the fab layer`), where each connector opens to that is plugged or wired from the side ("Openings" below). Only `not understood` is counted: a `pcb.*` answer that did nothing |
 | `BOARD` | size, copper layers, track width with the current it is good for, vias: what the tool chose, to tell the user with the table |
 | `ERC`, `DRC` | every violation with its place |
 | `FAIL <check>` | any other check that fails, such as `review.spice_vs_requirements` |
@@ -64,8 +64,9 @@ background. `--answer pcb.routing=skip` leaves the tracks out for a first look (
 - A FAIL that goes away with a finer `tran` step was the solver's, not the circuit's.
 - It is your preparation, not a result of the project: what you report comes from `ai-eda run`. The board it draws is the
   one the confirming run builds (measured: the same positions and tracks), given the same file and `pcb.*` answers.
-- `--pictures DIR` writes `schematic.png` (needs a Chromium-family browser), `board_top.png`, `board_bottom.png`, the SVG files
-  and `board.json` (the placement, for "Openings" below). Look at the pictures.
+- `--pictures DIR` writes the schematic as the user gets it, on A4 sheets (`schematic.pdf`, and for you `sheet01_*.png` ..., which
+  need a Chromium-family browser), `board_top.png`, `board_bottom.png` and `board.json` (the placement, for "Openings" below).
+  Look at the pictures. `--blocks FILE.json` divides the sheets into blocks (SKILL.md, step 3).
 - Exit 3: it could not run here (it says why; `--python` names the Python that has `ai_eda`). Then go through every rule
   below by hand: the table says "can be built as written" even when the simulation will FAIL.
 
@@ -113,7 +114,9 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
   `provenance` and `pins` among them: every value is stamped `user_requirement` with the file's hash, and pins come
   only from the symbol on disk.
 - `domains`: `analog`, `digital`, `mixed_signal`, `power`, `rf`, `high_speed`, `sensor_interface`, `embedded`, `other`.
-  Net `kind`: `signal` (default), `power`, `ground`, `analog`, `high_speed`, `rf`. Exactly one net is `ground`.
+  Net `kind`: `signal` (default), `power`, `ground`, `analog`, `high_speed`, `rf`. Exactly one net is `ground`; every supply is
+  `power`, which the drawn sheets show as a symbol at its pins.
+- The `value` of a connector says what is wired to it, `PUMP` or `12V IN`: the drawn sheets and the parts list show it.
 - An id (stimulus, analysis, expectation, element) is letters, digits and `_` only. Refs are annotated (`R1`, not `RX`)
   and unique.
 - A net's name does not start with a digit and has no space, `/`, `~` or brace. Measured: `5V`, `3V3` and `12V_IN` FAIL the
@@ -124,9 +127,14 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
 - The footprint's pad numbers are exactly the symbol's pin numbers. `Device:Q_NPN` has pins B, C, E and no pad on a SOT-23
   (1, 2, 3): take a symbol with numbers, the part's own or `Transistor_BJT:Q_NPN_BEC`, `Transistor_FET:Q_NMOS_GSD`. A
   connector footprint with `MP` pads takes `Connector_Generic_MountingPin:Conn_01x02_MountingPin`, its `MP` on ground.
+- A package whose own pads are less than 0.2 mm apart FAILs DRC on any board of this tool (measured: `HVSSOP-8`, 0.15 mm). In
+  KiCad's library that is also `SOT-23-8`, `SOT-563`, nearly every SO and QFP with a pitch of 0.4 mm and a third of the QFN with
+  0.5 mm: take the part in another package.
 - One-unit symbols only. A dual or quad op-amp, a logic gate pack or any symbol with units A, B, ... fails at the
   schematic and the board (`multi-unit symbols are not supported yet`). Use one single part per channel
-  (`Amplifier_Operational:MCP6001-OT`, twice, not `MCP6002`).
+  (`Amplifier_Operational:MCP6001-OT`, twice, not `MCP6002`). `Device:R_Potentiometer_Dual` is refused too (`stub end of RV1.4
+  coincides with ...`): for a stereo volume control take `Connector_Generic:Conn_02x03_Top_Bottom`, which has the same six pin
+  numbers, on the potentiometer's footprint, and say in a caption of the drawn sheet what it is.
 - Every pin of every part shares a net with at least one other pin, an `input` pin with one that is no input; the file has
   no way to leave a pin open. A pin in no net FAILs the schematic, a net with one pin FAILs ERC (`Label connected to only
   one pin`). Lead an unused pin where its datasheet says (supply, ground), or to a 1-pin header
@@ -283,7 +291,9 @@ An expectation: `id`, `analysis_id`, `vector`, `reduce`, `nominal`, and `tol_abs
 - A harmonic below about -60 dBc is under the engine's resolution and never evidence: the whole SPICE stage is then
   NOT_VERIFIED. A linear generic op-amp has no distortion to measure: leave that expectation out and tell the user that
   distortion is not checked.
-- Give an analog circuit an `op` analysis with an expectation on a bias voltage: `domain.analog.bias` PASSes only from one.
+- Give an analog circuit an `op` analysis with an expectation on a bias voltage: `domain.analog.bias` PASSes only from one, and only
+  when every net of the board is in the simulation. A net that touches only parts left out of it is named; an element with what
+  really hangs there (the pull-down of a USB host on D+ and D-) puts it in.
 - `component.fit` compares that `op` with the ratings a part has to be bought with (the 16 V in its description), in its
   `electrical`: `{"v_max": {"value": 16, "unit": "V"}, "power_rating": {"value": 0.1, "unit": "W"}}`. It FAILs an overloaded
   R, C, Q or M and never PASSes on a board with a capacitor, a connector or an IC: do not chase that PASS.
@@ -345,6 +355,9 @@ socket's face: that is a change after the last run (below). Tell the user with t
   while a net stays unrouted. They cost more, and not every maker does such vias: tell the user what the `BOARD` line says. For
   2 layers and no more give `--answer pcb_layers=2` and name `req.pcb_layers` in a part's `serves_requirements` (without
   that the review FAILs).
+- **Ground area.** Every net is made of tracks only, ground too, and neither the file nor an answer gives the board a filled area
+  (measured: `--answer pcb_layers=4` leaves it at 2 layers); only a board the tool itself takes to 4 layers has planes. Where the
+  way back matters (audio, radio, a switching regulator), tell the user and offer it as a change after the last run.
 - **Openings.** Give every connector a reference `J1`, `J2`, ...: the functional placement puts only J and P at a board edge. It
   does not know which way one opens: all 10 screw terminals and USB sockets measured faced into the board. Choose connectors
   that are plugged from above (`Vertical`) unless the user wants others. Of one that opens to the side the pre-check says where
@@ -356,19 +369,28 @@ socket's face: that is a change after the last run (below). Tell the user with t
      socket 0.1 mm (more where its pads or its printing are at the front). `silk_texts` come last, those the file had before too
      (`board.json` has none): the connectors have moved. If the parts change later, take `board` out and start again: a part
      without a line in `fixed` goes wherever there is room.
-  2. Tell the user: this board has no mounting holes (the places of H1 to H4 stay free; a hole as a part of the file is refused or
-     FAILs DRC, measured). And every connector lies wholly on the board, but a plug is thicker than a low socket: before ordering,
-     the board's edge has to move in to the socket's `PCB Edge` mark (the line says how far) or, without one, to its face; where
-     other parts stand in that strip, a notch at the socket does it.
+  2. Tell the user: this board has no mounting holes (the places of H1 to H4 stay free for a change after the last run; a hole as
+     a part of the file is refused or FAILs DRC, measured). And every connector lies wholly on the board, but a plug is thicker
+     than a low socket: before ordering, the board's edge has to move in to the socket's `PCB Edge` mark (the line says how far)
+     or, without one, to its face; where other parts stand in that strip, a notch at the socket does it.
   Where the line says `does not show which way it opens`, look at `board_top.png` and change the connector's line in `fixed`
   yourself: `x_mm`, `y_mm` are the footprint's origin (pin 1 of a header or terminal, the middle of most SMD connectors), about
   which `rotation_deg` turns it counter-clockwise in that picture. A part beyond the outline is named (`lie outside`).
 
-A change after the last run (the board's edge, a wider track) is made on a copy of the project folder, for the next `ai-eda run`
-would undo it. The user makes it in KiCad, or you do when they want it: the edge is the rectangle on `Edge.Cuts` in the
-`.kicad_pcb`. Then `kicad-cli pcb drc --severity-all --schematic-parity`, `kicad-cli pcb export gerbers` with the layers of the
-folder `gerber/`, `kicad-cli pcb export drill`. Give these files as an edit that ai-eda has not judged, and say that they are the
-ones to order: the zip holds the board before it.
+A change after the last run (the board's edge, a wider track, screw holes, a ground area) is made in the KiCad project the user
+gets: unpack the zip into a folder of its own and work on the `.kicad_pcb` on top, for in the project folder the next `ai-eda run`
+would undo it. The user makes it in KiCad, or you do when they want it (all measured, no DRC error, parity PASS):
+
+- The edge is the rectangle on `Edge.Cuts` in that file. At a socket's face DRC then warns of `silk_edge_clearance`: the maker cuts
+  the socket's printed outline off there, which harms nothing. Say so, and leave the footprint as it is.
+- A screw hole is KiCad's footprint `MountingHole_3.2mm_M3` with `(attr board_only exclude_from_pos_files exclude_from_bom)`, clear
+  of parts, tracks and the texts the tool printed.
+- A ground area is a `(zone ...)` of the net `GND` on `B.Cu`, 0.6 mm inside the edge, which the DRC command fills and saves with
+  `--refill-zones --save-board`.
+
+Then run there `kicad-cli pcb drc --severity-all --schematic-parity`, `kicad-cli pcb export gerbers` with the layers of the folder
+`gerber/` and `kicad-cli pcb export drill`. Give these files as an edit that ai-eda has not judged, and say that they are the ones
+to order: the zip's `gerber/` holds the board before it.
 
 For a board with an IC, or a transistor that switches a coil:
 
@@ -412,8 +434,8 @@ And for every board:
 ## What you do not change
 
 - The schematic's drawing policy: never write `topology.schematic_layout` nor `--answer schematic.layout=...`, and
-  never change the tool's schematic settings. The tool's default (or what the user chose) draws the sheet; a file
-  without the key keeps it. Only the user decides it.
+  never change the tool's schematic settings. The tool's default (or what the user chose) draws its own sheet; a file
+  without the key keeps it. Only the user decides it. The A4 sheets the user gets are drawn from that one, whatever its style.
 - The board's size and fixed positions: `board` (outline, fixed parts, pack regions, silk texts) and `si` are optional.
   State them only when the user gave the dimensions or the SI values, or for the three cases above (a missing label, a
   connector that opens the wrong way, a board that cannot be routed in its own size). The board is FR-4: `pcb_material` belongs

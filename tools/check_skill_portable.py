@@ -15,13 +15,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / ".agents" / "skills" / "eda-engineer"
 COPY = ROOT / ".claude" / "skills" / "eda-engineer"
-REFERENCES = ("pipeline.md", "answers.md", "without-cli.md", "design-file.md")
+REFERENCES = ("pipeline.md", "answers.md", "without-cli.md", "design-file.md", "drawing.md")
 MAX_SKILL_LINES = 250
 MAX_DESCRIPTION = 1024
 TOP_BLOCK_LINES = 40
 ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 #: I5: every fenced command line must start with one of these
-COMMAND_PREFIXES = ("ai-eda", "python -m ai_eda.cli", "<repo>/.venv/Scripts/ai-eda.exe", "<repo>/.venv/bin/ai-eda", "$env:PYTHONUTF8", "export PYTHONUTF8", "kicad-cli", "ngspice", "pytest", "cd ", "#", "python <skill>/scripts/deliver.py", "python <skill>/scripts/precheck.py")
+COMMAND_PREFIXES = ("ai-eda", "python -m ai_eda.cli", "<repo>/.venv/Scripts/ai-eda.exe", "<repo>/.venv/bin/ai-eda", "$env:PYTHONUTF8", "export PYTHONUTF8", "kicad-cli", "ngspice", "pytest", "cd ", "#", "python <skill>/scripts/deliver.py", "python <skill>/scripts/precheck.py", "python <skill>/scripts/draw_schematic.py")
 #: I3: host / tool names that must not appear, except on lines the allow list below matches
 HOST_WORDS = re.compile(r"\b(claude|codex|cursor|gemini|copilot|antigravity|Read tool|Grep|Bash tool)\b", re.I)
 HOST_ALLOW = (re.compile(r"--llm\s+\S*claude"), re.compile(r"claude cli", re.I), re.compile(r"^\s*>\s"), re.compile(r"doctor", re.I))

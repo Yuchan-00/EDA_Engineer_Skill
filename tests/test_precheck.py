@@ -372,6 +372,8 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(precheck.placement_notes(f"placed; {opening}; UNVERIFIED: oscillator routed lengths"), [opening.partition(";")[0]])
         ignored = "pcb.placement='functional' not understood (the only answer is 'skip'); placing as usual"
         self.assertEqual(precheck.placement_notes(f"placed; {ignored}"), [ignored.partition(";")[0]])
+        unprinted = "silkscreen: reference(s) on the fab layer (no free silk position): U1, C5"
+        self.assertEqual(precheck.placement_notes(f"placed; {unprinted}; silkscreen: pin label(s) skipped (never overlapped): J1.1 IN: overlaps C1"), [unprinted])
 
     def test_the_side_a_connector_opens_to(self) -> None:
         plain = ((0, 0), (5, 0)), (-3, -6, 8, 5)
@@ -625,6 +627,12 @@ class FindingsTest(unittest.TestCase):
         ir = design([part("R1", "10k", "R", number=1e4)], {}, results=(result("spice", "PASS"), result("spice.gain", "PASS", "2.0"), result("component.fit", "NOT_VERIFIED"), result("kicad.erc", "PASS")))
         self.assertEqual(self.look(ir), (["SPICE PASS: ran", "  PASS         gain: 2.0", "ERC PASS: 0", "DRC PASS: 0"], []))
 
+    def test_why_the_operating_point_is_not_judged_is_said(self) -> None:
+        for status, why, lines in (("NOT_VERIFIED", "it does not cover every net: missing ['USB_D']", ["  NOT_VERIFIED domain.analog.bias: it does not cover every net: missing ['USB_D']"]), ("PASS", "", []), ("NOT_APPLICABLE", "", [])):
+            with self.subTest(status):
+                ir = design([], {}, results=(result("spice.gain", "PASS", "2.0"), result("domain.analog.bias", status, why)))
+                self.assertEqual(self.look(ir), (["SPICE PASS: ran", "  PASS         gain: 2.0", *lines, "ERC PASS: 0", "DRC PASS: 0"], []))
+
     def test_every_kind_of_finding_is_printed_and_counts(self) -> None:
         for changed, line, bad in (
             ({"SPICE": outcome("FAIL", "1 of 2")}, "SPICE FAIL: 1 of 2", "SPICE FAIL"),
@@ -752,6 +760,11 @@ class StartTest(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertNotIn("confirm_design", text)  # nor does it type one itself
 
+    def test_blocks_without_pictures_is_a_mistake(self) -> None:
+        done = self.start("d.json", "--blocks", "b.json")
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        self.assertIn("--blocks goes with --pictures", done.stderr)
+
     @unittest.skipIf(importlib.util.find_spec("ai_eda"), "this Python has ai-eda")
     def test_without_ai_eda_it_says_so(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -797,7 +810,7 @@ class RealRunTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             look = Path(tmp) / "look"
             look.mkdir()
-            for name in ("notes.txt", "schematic.png"):  # the second one is an earlier run's: it must not be taken for this one's
+            for name in ("notes.txt", "schematic.png", "sheet07_old.png"):  # all but the first are an earlier run's: they must not be taken for this one's
                 (look / name).write_text("old", encoding="utf-8")
             code, out, err = self.check(tmp, self.example(), "--pictures", str(look))
             self.assertEqual((code, err), (0, ""), out)
@@ -806,10 +819,29 @@ class RealRunTest(unittest.TestCase):
             self.assertRegex(out, r"\nBOARD [\d.]+ x [\d.]+ mm, 2 copper layers, tracks 0.4 mm wide, good for about 1.2 A")
             self.assertNotIn(tmp + os.sep + "precheck_", out)
             self.assertEqual({p.name for p in Path(tmp).iterdir()} - {"org.kicad.kicad"}, {"design.json", "look"})  # the first is kicad-cli's own
-            drawn = ["board.json", "board_bottom.png", "board_bottom.svg", "board_top.png", "board_top.svg", "notes.txt", "schematic.png", "schematic.svg"]
-            if "\nno PNG of the schematic: no Chromium-family browser found" in out:
-                drawn.remove("schematic.png")
+            drawn = ["blocks.json", "board.json", "board_bottom.png", "board_bottom.svg", "board_top.png", "board_top.svg", "notes.txt", "schematic.pdf", "sheet01_design.png", "sheet02_circuit.png"]
+            if "\nnote: no pictures of the sheets: no Chromium-family browser found" in out:
+                drawn = drawn[:-2]
             self.assertEqual(sorted(p.name for p in look.iterdir()), drawn)
+            self.assertIn(f"\nschematic: {look / 'schematic.pdf'}, 2 A4 sheets, the first the block diagram\n", out)
+            self.assertIn(f"\nblocks: guessed; name them in {look / 'blocks.json'} and run this again\n", out)
+            blocks = json.loads((look / "blocks.json").read_text(encoding="utf-8"))
+            blocks["blocks"][0].update(id="filter", title="고역 통과 필터")
+            mine = look / "blocks.json"  # edited, it counts from now on, and stays as it is
+            mine.write_text(json.dumps(blocks, ensure_ascii=False), encoding="utf-8")
+            code, out, err = self.check(tmp, self.example(), "--pictures", str(look))
+            self.assertEqual((code, err), (0, ""), out)
+            self.assertEqual({p.name for p in look.glob("sheet*")} - {"sheet01_design.png", "sheet02_filter.png"}, set())
+            self.assertEqual(json.loads(mine.read_text(encoding="utf-8")), blocks)
+            self.assertIn(f"\nblocks: as in {mine}\n", out)
+            blocks["blocks"][0]["parts"].pop()
+            given = Path(tmp) / "given.json"
+            for file, args in ((mine, ()), (given, ("--blocks", str(given)))):
+                file.write_text(json.dumps(blocks, ensure_ascii=False), encoding="utf-8")
+                code, out, err = self.check(tmp, self.example(), "--pictures", str(look), *args)
+                self.assertEqual((code, len(out.splitlines())), (2, 1), out)  # told before the simulation
+                self.assertIn("blocks: in no block are ", err)
+                self.assertIn(str(file), err)
             code, out, err = self.check(str(look), self.example(), "--pictures", str(look), name="board.json")
             self.assertEqual((code, out), (2, ""))
             self.assertIn("which is the design file", err)

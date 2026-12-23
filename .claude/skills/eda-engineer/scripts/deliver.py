@@ -1,11 +1,14 @@
 # Copyright (c) 2026 Yuchan (github.com/Yuchan-00). MIT License with Commons Clause (no selling) - see LICENSE.
 """Deliverables of a finished ai-eda project: two PDF reports and one zip, in Korean or English.
 
-    python deliver.py <project folder or its ir.json> [--lang ko|en]
+    python deliver.py <project folder or its ir.json> [--lang ko|en] [--blocks FILE.json]
 
 Reads what the pipeline wrote (ir.json, pipeline.json, bom.csv, reports/, report.html, the KiCad files) and writes,
 in <project>/deliverables/:
 
+* schematic/ - the KiCad project to open: the schematic drawn again on A4 sheets (draw_schematic.py), the main one a block
+  diagram, then the circuits, with the checked board and a PDF of the sheets. --blocks names the division into blocks
+  (references/drawing.md); without it that of the last drawing is taken, else one is guessed.
 * the summary report (주요결과_보고서 / summary_report: .html, .pdf) - the main results on a few pages: an overview,
   the parts list, the schematic, the simulation results, the PCB, and what this run did not verify.
 * the detailed report (상세_보고서 / detailed_report: .html, .pdf) - every stage with its full message, the
@@ -50,6 +53,8 @@ import zipfile
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 OUT_DIR = "deliverables"
+SHEETS = "schematic"  # in OUT_DIR: the KiCad project with the schematic on A4 sheets
+RECORD = "ai-eda"  # in the zip: the schematic and the board as ai-eda wrote and checked them, when the project on top is the one of SHEETS
 STAGE_REPORTS = ("01_이론_보고서", "02_부품선정_보고서", "03_회로_보고서", "04_최종_보고서")
 BROWSER_NAMES = ("msedge", "google-chrome", "google-chrome-stable", "chrome", "chromium", "chromium-browser")
 BROWSER_SUFFIXES = ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe")
@@ -71,6 +76,9 @@ TEXT: dict[str, dict[str, str]] = {
         "requirements": "요구사항", "value": "값", "stage": "단계", "status": "상태", "message": "메시지", "source": "출처", "stages": "단계 상태",
         "bom_note": "bom.csv {n}행. MPN 칸이 NOT_VERIFIED인 행 {u}개, Manufacturer 칸이 NOT_VERIFIED인 행 {m}개(파이프라인이 그 부품의 제조사·부품 번호를 확인하지 않았다는 표시).",
         "no_bom": "bom.csv가 없습니다(제조 출력 단계에 도달하지 못함).", "bad_bom": "bom.csv에서 부품 표를 읽지 못했습니다(파이프라인이 쓴 쉼표 구분 표의 MPN 열이 없음). 파일을 직접 여십시오.", "no_sch": "회로도 그림 없음: kicad-cli를 찾지 못했거나 회로도 파일이 없습니다. KiCad로 .kicad_sch 파일을 여십시오.",
+        "sch_intro": "회로도는 A4 {n}장입니다. 첫 장은 전체 블록도이고, 그 뒤는 세부 회로입니다. KiCad에서 열 파일은 zip 맨 위의 {name}.kicad_pro이며, 같은 그림이 그 옆의 {name}_schematic.pdf에 있습니다(프로젝트 폴더에서는 둘 다 {folder}/ 안에 있습니다).",
+        "sch_same": "검사를 거친 회로도(zip의 ai-eda/{name}.kicad_sch)를 읽기 쉽게 다시 그린 것입니다. KiCad 넷리스트로 비교해 부품과 연결이 같고, KiCad 규칙 검사(ERC와 보드의 DRC)에서 원래 파일에 없던 지적이 나오지 않은 것만 싣습니다.",
+        "sheet": "장", "sheet_title": "제목", "file": "파일",
         "drawn": "KiCad가 그린", "spice_stage": "SPICE 단계", "exp": "기대값", "what": "분석: 벡터 (축약)", "nominal": "기준값", "measured": "측정값", "verdict": "판정", "verifies": "검증하는 요구사항",
         "no_exp": "시뮬레이션 기대값이 없습니다.", "other_checks": "계산·부품 적합성 검사", "check": "검사", "see_detail": "단계별 메시지 전문과 검사별 내용은 상세 보고서에 있습니다.",
         "layers": "층", "placed": "부품 배치 수", "tracks": "트랙 / 비아", "pcb_compile": "PCB 컴파일", "mfg": "제조 출력", "gerbers": "Gerber·드릴 파일", "nofile": "없음",
@@ -94,7 +102,9 @@ TEXT: dict[str, dict[str, str]] = {
         "c_project": "프로젝트", "c_created": "설계 생성일", "c_issued": "보고서 작성일", "c_tool": "생성 도구", "c_verdict": "판정 (RELEASE)",
         "c_foot": "이 문서는 ai-eda 파이프라인의 기록(ir.json, pipeline.json)에서 자동으로 만들어졌습니다. 상태와 수치는 파이프라인이 기록한 그대로이며, 이 문서가 새로 판정한 것은 없습니다.",
         "from_file": "부품과 회로 값에 붙은 '사용자 요구사항'(user_requirement)이라는 출처는, 사용자가 표로 확인한 설계 파일에 그 값이 있다는 뜻입니다. 사용자가 직접 정한 값이라는 뜻은 아닙니다.",
-        "r_title": "{name} - ai-eda 파이프라인 결과물", "r_open": "KiCad 10으로 여십시오: {name}.kicad_pro", "r_stages": "단계별 결과 (pipeline.json에서 옮긴 것이며, 제작 승인이 아닙니다):",
+        "r_title": "{name} - ai-eda 파이프라인 결과물", "r_open": "KiCad 10으로 여십시오: {name}.kicad_pro",
+        "r_sheets": "회로도의 첫 시트는 전체 블록도이고, 그 뒤 {n}장은 세부 회로입니다. 모두 A4이며, 같은 그림이 {name}_schematic.pdf에 있습니다.\n"
+                    "{record}/ 폴더는 도구가 직접 쓴 회로도(한 장)와 보드입니다. 아래의 단계별 결과는 이 파일들을 검사한 것이라 기록으로 넣었습니다. 부품과 연결, 배선은 위 프로젝트와 같으니 보거나 고칠 때는 위 프로젝트만 쓰십시오.", "r_stages": "단계별 결과 (pipeline.json에서 옮긴 것이며, 제작 승인이 아닙니다):",
         "mismatch": "파이프라인 기록과 설계 기록이 맞지 않습니다(PIPELINE/IR HASH MISMATCH): pipeline.json에 적힌 ir_file_sha256이 지금의 ir.json과 다릅니다. 단계별 결과는 지금의 ir.json에 대한 것이 아닙니다.",
         "s_aborted": "{stage} 단계에서 중단되었습니다({why}). 그 뒤의 단계는 실행되지 않았습니다", "s_blocked": "{stage} 단계에서 꼭 필요한 질문에 답이 없어 멈췄습니다. 그 뒤의 단계는 실행되지 않았습니다",
         "s_short": "{stage} 단계까지만 실행되었습니다. 그 뒤의 단계는 실행되지 않았습니다",
@@ -102,6 +112,9 @@ TEXT: dict[str, dict[str, str]] = {
         "n_moved": "pipeline.json은 다른 ir.json({path})에 대한 기록입니다. 폴더를 복사했거나 옮긴 것입니다. `ai-eda relocate`와 `ai-eda run`을 실행하면 이 프로젝트의 기록이 됩니다{keep}.",
         "keep": "(바뀐 파일의 사본을 먼저 남기십시오. 실행하면 그 파일을 다시 씁니다)",
         "n_no_pictures": "그림을 그리지 못했습니다. kicad-cli를 찾지 못했거나(KICAD_CLI로 지정) 내보내기에 실패했습니다. KiCad 파일을 직접 여십시오.",
+        "n_not_redrawn": "회로도를 A4 블록도와 세부 회로로 다시 그리지 못해, 도구가 그린 회로도를 그대로 실었습니다: {why}{old}",
+        "n_old_sheets": " (deliverables/schematic/에 있는 것은 이전에 그린 회로도입니다.)",
+        "n_kept": "deliverables/schematic/의 파일을 직접 고치신 것이 있어, 그 폴더를 {folder}/로 옮겨 두고 새로 그렸습니다. 이 zip에는 고치신 내용이 없습니다.",
         "n_missing": "상세 보고서에 묶지 못한 보고서(없음): {f}. 먼저 {command} 명령을 실행하십시오.",
         "n_older": "마지막 실행보다 오래된 채로 묶은 보고서: {f}. `ai-eda stage-reports <ir.json>` / `ai-eda report <ir.json>` 명령을 실행하면 다시 만들어집니다.",
         "n_no_pdf": "{stem}.pdf를 만들지 못했습니다: {why}. 같은 내용의 .html 파일이 있습니다.", "no_browser": "Chrome이나 Edge 같은 Chromium 계열 브라우저를 찾지 못했습니다(AI_EDA_BROWSER로 지정)",
@@ -147,6 +160,9 @@ TEXT: dict[str, dict[str, str]] = {
         "requirements": "Requirements", "value": "Value", "stage": "Stage", "status": "Status", "message": "Message", "source": "Source", "stages": "Stage statuses",
         "bom_note": "{n} row(s) in bom.csv. MPN is NOT_VERIFIED in {u} row(s), Manufacturer in {m} (the pipeline's mark that it did not verify that part's maker and part number).",
         "no_bom": "There is no bom.csv (the manufacturing-output stage was not reached).", "bad_bom": "No parts table was read from bom.csv (it has no MPN column, so it is not the comma-separated table the pipeline wrote): open the file itself.", "no_sch": "No schematic picture: kicad-cli was not found or the schematic file is missing. Open the .kicad_sch file in KiCad.",
+        "sch_intro": "The schematic is {n} A4 sheets: first the block diagram, then the circuits. The file to open in KiCad is {name}.kicad_pro on top in the zip; the same sheets are in {name}_schematic.pdf beside it (in the project folder both are in {folder}/).",
+        "sch_same": "It is the checked schematic (ai-eda/{name}.kicad_sch in the zip) drawn again for reading. It is shown only because KiCad's netlists have the same parts and connections, and KiCad's rule checks (ERC, and DRC of the board) find nothing here that they do not find in the checked files.",
+        "sheet": "Sheet", "sheet_title": "Title", "file": "File",
         "drawn": "drawn by KiCad from", "spice_stage": "SPICE stage", "exp": "Expectation", "what": "Analysis: vector (reduction)", "nominal": "Nominal", "measured": "Measured", "verdict": "Verdict", "verifies": "Verifies",
         "no_exp": "There are no simulation expectations.", "other_checks": "Calculation and part-fit checks", "check": "Check", "see_detail": "Full stage messages and per-check details are in the detailed report.",
         "layers": "Layers", "placed": "Parts placed", "tracks": "Tracks / vias", "pcb_compile": "PCB compile", "mfg": "Manufacturing outputs", "gerbers": "Gerber and drill files", "nofile": "none",
@@ -170,7 +186,9 @@ TEXT: dict[str, dict[str, str]] = {
         "c_project": "Project", "c_created": "Design created", "c_issued": "Report issued", "c_tool": "Generated by", "c_verdict": "Verdict (RELEASE)",
         "c_foot": "This document was generated from the records of the ai-eda pipeline (ir.json, pipeline.json). Every status and number is the pipeline's own; this document judges nothing anew.",
         "from_file": "The source 'user_requirement' on parts and circuit values means that the value stands in the design file the user confirmed as a table, not that the user chose it.",
-        "r_title": "{name} - deliverables of the ai-eda pipeline", "r_open": "Open the KiCad project with KiCad 10: {name}.kicad_pro", "r_stages": "Stage results (copied from pipeline.json; nothing here is a release approval):",
+        "r_title": "{name} - deliverables of the ai-eda pipeline", "r_open": "Open the KiCad project with KiCad 10: {name}.kicad_pro",
+        "r_sheets": "The first sheet of the schematic is the block diagram, the {n} after it the circuits. All are A4; {name}_schematic.pdf holds the same sheets.\n"
+                    "{record}/ holds the schematic (one sheet) and the board as the tool wrote them: a record, because the stage results below are about these files. Parts, connections and tracks are those of the project above, so look at and change only that one.", "r_stages": "Stage results (copied from pipeline.json; nothing here is a release approval):",
         "mismatch": "PIPELINE/IR HASH MISMATCH: pipeline.json's ir_file_sha256 does not match ir.json; its stage outcomes are not associated with these IR bytes.",
         "s_aborted": "aborted in stage {stage} ({why}); the stages after it were not run", "s_blocked": "blocked at stage {stage} on a required question; the stages after it were not run",
         "s_short": "stopped after stage {stage}; the stages after it were not run",
@@ -178,6 +196,9 @@ TEXT: dict[str, dict[str, str]] = {
         "n_moved": "pipeline.json was recorded for another ir.json ({path}): the folder was copied or moved; run `ai-eda relocate` and `ai-eda run` to make the record this project's{keep}.",
         "keep": " (after you kept a copy of the changed files: the run writes them again)",
         "n_no_pictures": "No pictures were drawn: kicad-cli was not found (set KICAD_CLI) or its export failed; open the KiCad files instead.",
+        "n_not_redrawn": "The schematic was not drawn again as a block diagram and circuits on A4 sheets, so the tool's own sheet is shown: {why}{old}",
+        "n_old_sheets": " (What lies in deliverables/schematic/ was drawn earlier.)",
+        "n_kept": "Files in deliverables/schematic/ had been edited: that folder was kept as {folder}/ and a new one drawn. The edits are not in this zip.",
         "n_missing": "Not bound into the detailed report (missing): {f}; run {command} first.",
         "n_older": "Older than the last run and bound as they are: {f}; run `ai-eda stage-reports <ir.json>` / `ai-eda report <ir.json>` to rewrite them.",
         "n_no_pdf": "{stem}.pdf was not written: {why}. The .html file holds the same content.", "no_browser": "no Chromium-family browser found (set AI_EDA_BROWSER)",
@@ -231,6 +252,10 @@ td.k, td.PASS, td.FAIL, td.NOT_VERIFIED, td.UNRESOLVED, td.USER_INPUT_REQUIRED, 
 .chips div { display: flex; justify-content: space-between; border-bottom: 1px dotted #bbb; padding: 1pt 0; }
 figure { margin: 8pt 0; text-align: center; break-inside: avoid; } figure svg { max-width: 100%; height: auto; max-height: 225mm; border: 1px solid #ddd; background: #fff; }
 figcaption { font-size: 8.5pt; color: #444; } .page { break-before: page; } figure.board svg { max-height: 88mm; } .keep { break-inside: avoid; }
+@media screen { figure.sheet { width: min(297mm, 96vw); margin-left: calc(50% - min(148.5mm, 48vw)); } figure.sheet svg { max-height: none; } }
+@page sheet { size: A4 landscape; margin: 0; @bottom-center { content: none; } }
+@media print { figure.sheet { page: sheet; break-before: page; break-after: page; margin: 0 0 0 -58.5mm; width: 297mm; height: 209mm; overflow: hidden; }
+  figure.sheet svg { display: block; max-height: none; border: 0; } .sheet figcaption { display: none; } }
 .bound { break-before: page; } .bound th { white-space: normal; } .bound th, .bound td { box-sizing: border-box; padding: 2pt 3pt; }
 .cover { min-height: 245mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
 .cover .kind { margin-top: 38mm; font-size: 12pt; letter-spacing: 3pt; color: #555; }
@@ -255,7 +280,7 @@ def one_line(text: object, limit: int = 0) -> str:
 def load_json(path: Path) -> dict:
     """The JSON object in ``path``; an empty dict when the file is missing, unreadable or not an object."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # with or without the mark that some editors put before the text
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -321,6 +346,22 @@ def print_pdf(page: Path, pdf: Path, browser: str | None) -> str | None:
     return None
 
 
+def printed_once(svg: str) -> str:
+    """The picture of a schematic without what KiCad draws a second time later on: the pins and texts of a symbol whose pin touches
+    another symbol. Drawn twice at one place, they look bolder than those of the other symbols."""
+    pieces = re.split(r'(<g style="[^"]*">|<text\b[^>]*>[^<]*</text>\s*<g class="stroked-text">.*?</g>|<path d="[^"]*" />)', svg, flags=re.S)
+    styles, seen = [""], set()
+    for piece in pieces:
+        styles.append(piece if piece.startswith("<g style") else styles[-1])
+    for i in range(len(pieces) - 2, 0, -2):  # from the end, because the last one lies on top
+        if not pieces[i].startswith("<g style"):
+            key = styles[i + 1], pieces[i]
+            if key in seen:
+                pieces[i] = ""
+            seen.add(key)
+    return "".join(pieces)
+
+
 def inline_svg(path: Path) -> str | None:
     """The ``<svg>`` element of a KiCad export, ready to sit in an HTML page (its XML prolog and doctype removed)."""
     try:
@@ -328,7 +369,9 @@ def inline_svg(path: Path) -> str | None:
     except OSError:
         return None
     start = text.find("<svg")
-    return text[start:] if start >= 0 else None
+    if start < 0:
+        return None
+    return printed_once(text[start:]) if "Eeschema" in text[start: start + 2000] else text[start:]
 
 
 def circuit_box(sch: Path, margin: float = 12.0) -> tuple[float, float, float, float] | None:
@@ -376,10 +419,29 @@ def crop_svg(svg: str, box: tuple[float, float, float, float] | None) -> str:
     return svg[: m.start()] + f'width="100%" viewBox="{x:.2f} {y:.2f} {w:.2f} {h:.2f}"' + svg[m.end():]
 
 
-def draw(project: Path, name: str, out: Path) -> dict[str, Path]:
-    """SVG pictures of the schematic sheets and of the board (KiCad's own renderer); empty without kicad-cli or the files."""
+def redraw(project: Path, blocks: Path | None, lang: str, folder: Path) -> tuple[dict | None, str]:
+    """The schematic on A4 sheets in ``folder``, by draw_schematic.py: what it made, or ``None`` and the reason. ``blocks``: the file that
+    divides it, else that of the last drawing there, else a guess. ValueError for a mistake in that file."""
+    sys.dont_write_bytecode = True  # no cache folder in the skill's own
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import draw_schematic  # it lies beside this file and uses this one's functions, so it is not imported above
+
+    try:
+        made = draw_schematic.make(project, folder, blocks, lang)
+    except (OSError, draw_schematic.Mistake):  # a full disk, a file open in another program: said as for every other file of this script
+        raise
+    except Exception as e:  # noqa: BLE001 - whatever these files hold, the reports can still be written
+        return None, str(e) if isinstance(e, (draw_schematic.NotHere, ValueError)) else f"{type(e).__name__}: {e}"
+    if made["problems"]:
+        return None, f"{one_line('; '.join(made['problems'][:3]), 230)} (see {made['main'].parent.relative_to(project).as_posix()}/)"
+    return made, ""
+
+
+def draw(project: Path, name: str, out: Path, made: dict | None = None) -> dict[str, Path]:
+    """SVG pictures of the schematic sheets and of the board (KiCad's own renderer); empty without kicad-cli or the files. ``made``: the
+    schematic on A4 sheets, else the one sheet ai-eda drew is taken."""
     cli, pictures = find_kicad_cli(), {}
-    sch, pcb = project / f"{name}.kicad_sch", project / f"{name}.kicad_pcb"
+    sch, pcb = made["main"] if made else project / f"{name}.kicad_sch", project / f"{name}.kicad_pcb"
     folder = out / "pictures"
     for stale in folder.glob("*.svg"):  # pictures of an earlier call are not this run's, with or without kicad-cli today
         stale.unlink()
@@ -387,9 +449,13 @@ def draw(project: Path, name: str, out: Path) -> dict[str, Path]:
         return pictures
     folder.mkdir(parents=True, exist_ok=True)
     if sch.exists():
-        run([cli, "sch", "export", "svg", "--exclude-drawing-sheet", "--no-background-color", "-o", str(folder), str(sch)])
-        for i, sheet in enumerate(sorted(folder.glob("*.svg"))):
-            pictures[f"schematic{i or ''}"] = sheet
+        run([cli, "sch", "export", "svg", *([] if made else ["--exclude-drawing-sheet"]), "--no-background-color", "-o", str(folder), str(sch)])
+        sheets = [folder / f"{name}.svg", *(folder / f"{name}-{stem}.svg" for stem, _ in made["sheets"][1:])] if made else sorted(folder.glob("*.svg"))
+        for i, sheet in enumerate(sheets):
+            if sheet.is_file():
+                pictures[f"schematic{i or ''}"] = sheet
+        if made:
+            sch.with_suffix(".kicad_prl").unlink(missing_ok=True)  # kicad-cli leaves its view settings
     if pcb.exists():
         for key, layers in (("board_top", "F.Cu,F.Silkscreen,Edge.Cuts"), ("board_bottom", "B.Cu,B.Silkscreen,Edge.Cuts")):
             target = folder / f"{key}.svg"
@@ -793,7 +859,9 @@ def contents_html(entries: list[tuple[str, str, list[tuple[str, str]]]], lang: s
     return f'<section class="contents"><h2>{esc(TEXT[lang]["toc"])}</h2><ol>{items}</ol>{note}</section>'
 
 
-def summary_html(project: Path, name: str, ir: dict, stages: list[dict], pictures: dict[str, Path], lang: str, pipeline: dict, stopped: str | None = None) -> str:
+def summary_html(project: Path, name: str, ir: dict, stages: list[dict], pictures: dict[str, Path], lang: str, pipeline: dict, stopped: str | None = None,
+                 sheets: list[tuple[str, str]] | None = None) -> str:
+    """``sheets``: name and title of the A4 sheets whose pictures ``pictures`` holds, else it holds the tool's own sheet."""
     t = TEXT[lang]
     status = {s.get("stage"): s for s in stages}
     results = latest_results(ir)
@@ -853,15 +921,25 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
         parts.append(f'<p class="d-note">{esc(no_bom)}</p>')
 
     parts.append(f'<h2 class="page" id="s3">{esc(title["h_sch"])}</h2>')
-    sheets = [k for k in pictures if k.startswith("schematic")]
-    if not sheets:
-        parts.append(figure(None, "", t["no_sch"]))
-    for k in sheets:
-        svg = inline_svg(pictures[k])
-        if svg is not None and len(sheets) == 1:  # one sheet: show the circuit, not the empty rest of the sheet
-            svg = crop_svg(svg, circuit_box(project / f"{name}.kicad_sch"))
-        parts.append(figure(svg, f"{pictures[k].name} — {t['drawn']} {name}.kicad_sch", t["no_sch"]))
-    parts.append(f"<p>ERC: {stage_line('erc', 200)}</p>")
+    drawn = [k for k in pictures if k.startswith("schematic")]
+    if sheets:
+        where = f"{OUT_DIR}/{SHEETS}"
+        parts.append(f'<p>{esc(t["sch_intro"].format(n=len(sheets), folder=where, name=name))}</p>'
+                     + table([t["sheet"], t["sheet_title"], t["file"]], [[f'<a href="#sheet{i}">{i}</a>', esc(called), esc(f"{stem}.kicad_sch")] for i, (stem, called) in enumerate(sheets, 1)])
+                     + f'<p class="small">{esc(t["sch_same"].format(name=name))}</p><p>ERC: {stage_line("erc", 200)}</p>')
+        for i, (stem, called) in enumerate(sheets, 1):
+            picture = pictures.get(f"schematic{i - 1 or ''}")
+            svg = inline_svg(picture) if picture else None
+            parts.append(figure(fill_width(svg) if svg else None, f"{i}. {called} — {stem}.kicad_sch", t["no_sch"]).replace("<figure>", f'<figure class="sheet" id="sheet{i}">'))
+    else:
+        if not drawn:
+            parts.append(figure(None, "", t["no_sch"]))
+        for k in drawn:
+            svg = inline_svg(pictures[k])
+            if svg is not None and len(drawn) == 1:  # one sheet: show the circuit, not the empty rest of the sheet
+                svg = crop_svg(svg, circuit_box(project / f"{name}.kicad_sch"))
+            parts.append(figure(svg, f"{pictures[k].name} — {t['drawn']} {name}.kicad_sch", t["no_sch"]))
+        parts.append(f"<p>ERC: {stage_line('erc', 200)}</p>")
 
     parts.append(f'<h2 class="page" id="s4">{esc(title["h_sim"])}</h2>')
     parts.append(f"<p>{esc(t['spice_stage'])}: {stage_line('spice', 300)}</p>" + models_html(results.get("spice", {}), t))
@@ -1159,8 +1237,9 @@ def exclusion_reason(relative: Path, name: str = "") -> str:
     return ""
 
 
-def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, dict[str, Path]]:
-    """Index paths relative to the ZIP extraction directory; keep every record occurrence."""
+def delivery_index(project: Path, name: str, files: list[Path], moved: dict[str, str] | None = None) -> tuple[dict, dict[str, Path]]:
+    """Index paths relative to the ZIP extraction directory; keep every record occurrence. ``moved``: the files whose place in the zip is
+    not that in the project folder, by both places."""
     project = project.resolve()
     ir, pipeline = load_json(project / "ir.json"), load_json(project / "pipeline.json")
     folders = project_folders(project, ir, pipeline)
@@ -1242,7 +1321,7 @@ def delivery_index(project: Path, name: str, files: list[Path]) -> tuple[dict, d
         if permitted is not None and path.suffix.lower() not in permitted:
             row["reason"] = "file type not permitted in this listed folder"
             continue
-        package_path = f"{name}/{relative.as_posix()}"
+        package_path = f"{name}/{(moved or {}).get(relative.as_posix(), relative.as_posix())}"
         if package_path not in metadata:
             metadata[package_path] = {"sha256": file_sha256(path), "size": path.stat().st_size}
         row.update(metadata[package_path], outcome="included", kind="file", package_path=package_path)
@@ -1301,7 +1380,10 @@ def safe_name(name: str) -> bool:
     return bool(name) and name not in (".", "..") and not any(c in name for c in '/\\:') and not any(ord(c) < 32 for c in name)
 
 
-def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], summary_stem: str, stopped: str | None = None, *, lang: str = "en", target: Path | None = None) -> Path:
+def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], summary_stem: str, stopped: str | None = None, *, lang: str = "en", target: Path | None = None,
+             drawn: list[Path] | None = None) -> Path:
+    """``drawn``: the files of the KiCad project with the A4 sheets. It then stands on top in the zip, the only one to open, and the files
+    ai-eda wrote and checked under RECORD."""
     project = project.resolve()
     if not safe_name(name):
         raise ValueError("project id must be a single safe archive folder name")
@@ -1310,7 +1392,9 @@ def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], sum
     for pattern in ("bom.csv", "cpl.csv", "ir.json", "pipeline.json", "report.html", "gerber/*", "reports/*", f"{OUT_DIR}/pictures/*.svg"):
         files += [p for p in sorted(project.glob(pattern)) if p.is_file()]
     files += own_reports(project / OUT_DIR)  # the two reports this script wrote, not whatever else lies in deliverables/
-    index, selected = delivery_index(project, name, files)
+    moved = {f"{name}{ext}": f"{RECORD}/{name}{ext}" for ext in (".kicad_pro", ".kicad_sch", ".kicad_pcb")} if drawn else {}
+    moved.update({p.resolve().relative_to(project).as_posix(): p.name for p in drawn or []})
+    index, selected = delivery_index(project, name, files + (drawn or []), moved)
     t = TEXT[lang]
     first = first_findings(project, load_json(project / "ir.json"), load_json(project / "pipeline.json"), t)
     notes = [n for n in notes if n not in first]
@@ -1321,7 +1405,7 @@ def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], sum
     readme = [
         t["r_title"].format(name=name), "",
         *[line for text in first for line in (text, "")],
-        t["r_open"].format(name=name), "",
+        t["r_open"].format(name=name), *([t["r_sheets"].format(n=sum(p.suffix == ".kicad_sch" for p in drawn) - 1, name=name, record=RECORD)] if drawn else []), "",
         t["r_stages"], *[f"  {str(s.get('stage')):<24} {s.get('status')}" for s in stages], *([f"  {t['stopped'].upper()}: {stopped}"] if stopped else []), "",
         t["r_not_pass"].format(summary=summary), *([""] + notes if notes else []), "",
         t["r_contents"].format(out=OUT_DIR),
@@ -1395,6 +1479,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="two PDF reports and one zip from a finished ai-eda project")
     ap.add_argument("project", help="the project folder or its ir.json")
     ap.add_argument("--lang", choices=sorted(TEXT), default="ko", help="language of the two reports and the README in the zip (default ko); ask the user which one they want")
+    ap.add_argument("--blocks", metavar="FILE.json", help="how the schematic is divided into blocks and what they are called (default: as in the last drawing, else guessed)")
     ap.add_argument("--no-pdf", action="store_true", help="write the .html reports only")
     args = ap.parse_args(argv)
     given = Path(args.project).resolve()
@@ -1424,7 +1509,7 @@ def main(argv: list[str] | None = None) -> int:
         notes.append((warning, {lang: TEXT[lang][key].format(**{k: v[lang] if isinstance(v, dict) else v for k, v in values.items()}) for lang in {"en", args.lang}}))
 
     out = project / OUT_DIR
-    for folder in (out, out / "pictures"):  # a link would make this script delete and write files somewhere else
+    for folder in (out, out / "pictures", out / SHEETS):  # a link would make this script delete and write files somewhere else
         if folder.exists() and folder.resolve() != project / folder.relative_to(project):
             print(f"{folder} is a link to {folder.resolve()}: this script writes only inside the project folder; nothing was written", file=sys.stderr)
             return 2
@@ -1444,18 +1529,24 @@ def main(argv: list[str] | None = None) -> int:
         recorded_for = record.get("ir_file")
         if isinstance(recorded_for, str) and recorded_for and Path(recorded_for) != project / "ir.json":
             note("n_moved", path=recorded_for, keep={lang: TEXT[lang]["keep"] if edited["en"] else "" for lang in TEXT})
+        print("drawing the schematic on A4 sheets, a minute or more for a large one ...", flush=True)
+        made, why = redraw(project, Path(args.blocks).resolve() if args.blocks else None, args.lang, out / SHEETS)
         out.mkdir(exist_ok=True)
         for stale in own_reports(out):  # a report of an earlier call (another language, an older run) is not this run's; other files stay
             stale.unlink()
-        pictures = draw(project, name, out)
+        pictures = draw(project, name, out, made)
         if not pictures:
             note("n_no_pictures")
+        elif made is None:
+            note("n_not_redrawn", why=one_line(why, 300), old={lang: TEXT[lang]["n_old_sheets"] if (out / SHEETS).is_dir() else "" for lang in TEXT})
+        elif made["kept"]:
+            note("n_kept", folder=Path(made["kept"]).relative_to(project).as_posix())
         detail, bound, missing, older = detail_html(project, name, ir, stages, args.lang, record, stopped)
         if missing:
             note("n_missing", f=", ".join(missing), command="`ai-eda stage-reports <ir.json>`" if args.lang == "ko" else "`ai-eda report <ir.json>`")
         if older:
             note("n_older", f=", ".join(older))
-        pages = {t["summary_stem"]: summary_html(project, name, ir, stages, pictures, args.lang, record, stopped), t["detail_stem"]: detail}
+        pages = {t["summary_stem"]: summary_html(project, name, ir, stages, pictures, args.lang, record, stopped, made and made["sheets"]), t["detail_stem"]: detail}
         browser = None if args.no_pdf else find_browser()
         for stem, text in pages.items():
             target = out / f"{stem}.html"
@@ -1466,7 +1557,8 @@ def main(argv: list[str] | None = None) -> int:
             problem = print_pdf(target, out / f"{stem}.pdf", browser)
             if problem:
                 note("n_no_pdf", stem=stem, why={lang: TEXT[lang]["no_browser"] if browser is None else problem for lang in TEXT})
-        package = make_zip(project, name, stages, [said[args.lang] for warning, said in notes if not warning], t["summary_stem"], stopped, lang=args.lang)  # it finds what the warnings say itself
+        package = make_zip(project, name, stages, [said[args.lang] for warning, said in notes if not warning], t["summary_stem"], stopped, lang=args.lang,  # it finds what the warnings say itself
+                           drawn=made and [p for p in made["files"] if p.suffix != ".json"])
         large = large_zip_note(package)
     except ValueError as e:
         print(f"cannot package project: {e}", file=sys.stderr)
@@ -1485,6 +1577,8 @@ def main(argv: list[str] | None = None) -> int:
     print("stages that did not pass (copied from the pipeline): " + (", ".join(not_pass) or "none of the recorded ones"))
     for warning, said in notes:
         print(("WARNING: " if warning else "note: ") + said["en"])
+    for said in made["notes"] if made else ():  # for the one who writes the blocks file, not for the reports
+        print(f"note: schematic: {said}")
     if large:
         print("note: " + large)
     return 0

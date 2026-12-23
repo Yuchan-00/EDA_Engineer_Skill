@@ -21,6 +21,7 @@ SKILL = ROOT / ".agents" / "skills" / "eda-engineer"
 DOCS = [SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))]
 DELIVER = SKILL / "scripts" / "deliver.py"
 PRECHECK = SKILL / "scripts" / "precheck.py"
+DRAW = SKILL / "scripts" / "draw_schematic.py"
 SRC = Path(os.environ["AI_EDA_ENGINEER_SRC"]).resolve() if os.environ.get("AI_EDA_ENGINEER_SRC") else None
 
 
@@ -140,8 +141,8 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         reference = "\n".join(read(p) for p in [*sorted((SRC / "ai_eda").rglob("*.py")), *sorted(SRC.glob("install.*"))])
         # a flag the tool defines, or one its own help and hints print (the doctor's install hints quote other programs' flags)
         known = set(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", reference))
-        own = set(re.findall(r'add_argument\("(--[a-z-]+)"', read(DELIVER) + read(PRECHECK)))  # the flags of the skill's own scripts
-        self.assertGreaterEqual(own, {"--lang", "--pictures"})
+        own = set(re.findall(r'add_argument\("(--[a-z-]+)"', read(DELIVER) + read(PRECHECK) + read(DRAW)))  # the flags of the skill's own scripts
+        self.assertGreaterEqual(own, {"--lang", "--pictures", "--blocks"})
         missing = set()
         for line in docs_text().splitlines():
             if "kicad-cli" in line:  # KiCad's own flags

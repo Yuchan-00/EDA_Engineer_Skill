@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Yuchan (github.com/Yuchan-00). MIT License with Commons Clause (no selling) - see LICENSE.
 """Pre-check of a design file, before the user is asked to confirm it: what ai-eda's own simulation, ERC, DRC and review say about it.
 
-    python <skill>/scripts/precheck.py FILE.json [--answer KEY=VALUE ...] [--pictures DIR] [--python PATH]
+    python <skill>/scripts/precheck.py FILE.json [--answer KEY=VALUE ...] [--pictures DIR [--blocks FILE.json]] [--python PATH]
 
 `ai-eda run` simulates and lays out a design only after the user confirmed its table, and never replaces a confirmed one. This
 script runs the same stages on FILE in a temporary folder and prints the outcome, so that a wrong value, pin order or
@@ -11,8 +11,10 @@ writes nothing into a project and keeps no design file (only what --pictures ask
 the user still has to see and confirm the table of `ai-eda run`.
 
 --answer    the answers the project's run gets (requirements, pcb.placement_policy), so that the review can trace them
---pictures  also draw the schematic and the board into DIR (SVG, and PNG to look at), before the confirmation, and write board.json,
-            the placement as the `board` section of a design file, in which a connector that opened into the board is at an edge, turned
+--pictures  also draw into DIR, before the confirmation: the schematic as the user gets it, on A4 sheets (schematic.pdf, and a PNG of each
+            sheet to look at), and the board (SVG, PNG). It writes board.json, the placement as the `board` section of a design file, in
+            which a connector that opened into the board is at an edge, turned; without --blocks also blocks.json, the division it guessed
+--blocks    how the schematic is divided into blocks and what they are called (references/drawing.md)
 --python    the Python that has ai-eda; without it this one, else the one behind the `ai-eda` on PATH
 
 Exit codes: 0 simulation, ERC and DRC PASS and nothing FAILs; 1 something did not pass, the lines say what; 2 usage error, or
@@ -34,6 +36,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+
+sys.dont_write_bytecode = True  # no cache folder in the skill's own
 
 #: the project's name in the temporary folder
 NAME = "precheck"
@@ -44,8 +49,8 @@ STAGES = ("PLACEMENT", "FAB_CAPABILITY", "IR_BUILD", "CALCULATION", "SPICE", "SC
           "MANUFACTURING_OUTPUTS", "INDEPENDENT_REVIEW")
 #: run before them, so that a wrong simulation is known within seconds; the placement changes the design, and the review wants a simulation of the final one
 FIRST = ("IR_BUILD", "CALCULATION", "SPICE")
-#: the files --pictures writes; those of an earlier run are deleted first
-PICTURES = ("schematic.svg", "schematic.png", "board_top.svg", "board_top.png", "board_bottom.svg", "board_bottom.png", "board.json")
+#: the files --pictures writes; those of an earlier run are deleted first, and with them the sheets sheet01_*.png, sheet02_*.png, ...
+PICTURES = ("schematic.pdf", "schematic.svg", "schematic.png", "board_top.svg", "board_top.png", "board_bottom.svg", "board_bottom.png", "board.json", "blocks.json")
 #: SPICE's names for a device's nodes, in the order it reads them; a subcircuit's are on its .subckt line
 TERMINALS = {"D": ["anode", "cathode"], "Q": ["collector", "base", "emitter", "substrate"], "M": ["drain", "gate", "source", "bulk"]}
 PREFIXES = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
@@ -367,11 +372,11 @@ def requirements_not_given(ir) -> list[str]:
 
 def placement_notes(message: str) -> list[str]:
     """What the long line of the PLACEMENT stage says was not reached: parts not placed or not routed, supply capacitors no pin
-    association places, distances missed, connectors whose opening may face inwards, answers that did nothing. A note about the title is
-    left out: it is the temporary project's name.
+    association places, distances missed, connectors whose opening may face inwards, references the board does not print, answers that
+    did nothing. A note about the title is left out: it is the temporary project's name.
     """
     return [note for note in re.split(r"; (?![^()]*\))", message)
-            if re.search(r"\bnot (?:placed|routed|understood)\b|\bunrouted\b|: unassociated$|^constraint not met: |\bmating direction\b", note) and not note.startswith("silkscreen title")]
+            if re.search(r"\bnot (?:placed|routed|understood)\b|\bunrouted\b|: unassociated$|^constraint not met: |\bmating direction\b|^silkscreen: reference\(s\) on the fab layer\b", note) and not note.startswith("silkscreen title")]
 
 
 def opening(footprint) -> tuple[int, int] | None:
@@ -601,9 +606,10 @@ def readings(ir) -> tuple[list[str], list[str]]:
 
 
 def simulated(ir, outcome) -> tuple[list[str], list[str]]:
-    """The same of the simulation: every expectation with its value."""
-    status = outcome.status.value
-    lines = [f"  {r.status.value:<12} {check[6:]}: {r.message}" for check, r in ir.validation.latest_by_check().items() if check.startswith("spice.")]
+    """The same of the simulation: every expectation with its value, and why the operating point is not judged."""
+    status, latest = outcome.status.value, ir.validation.latest_by_check()
+    lines = [f"  {r.status.value:<12} {check[6:]}: {r.message}" for check, r in latest.items() if check.startswith("spice.")]
+    lines += [f"  NOT_VERIFIED {r.check_id}: {r.message}" for r in latest.values() if r.check_id == "domain.analog.bias" and r.status.value == "NOT_VERIFIED"]
     return [f"SPICE {status}: {outcome.message}", *lines], [f"SPICE {status}"] * (status != "PASS")
 
 
@@ -633,7 +639,7 @@ def verdict(bad: list[str], answers: dict[str, str]) -> tuple[int, str]:
                + (f" The run that confirms it needs {board} again, else it builds another board." if board else ""))
 
 
-def precheck(design: str, answers: dict[str, str], pictures: Path | None) -> int:
+def precheck(design: str, answers: dict[str, str], pictures: Path | None, blocks: Path | None = None) -> int:
     """Run the stages on ``design`` in a temporary folder and print what they say. Needs ai-eda importable."""
     from ai_eda.agents import AgentContext, IRProposal
     from ai_eda.cli import new_project
@@ -656,8 +662,8 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None) -> int
             return 2
         try:
             pictures.mkdir(parents=True, exist_ok=True)
-            for name in PICTURES:  # none of an earlier run's
-                (pictures / name).unlink(missing_ok=True)
+            for path in (*(pictures / name for name in PICTURES if name != "blocks.json"), *pictures.glob("sheet[0-9][0-9]_*.png")):  # none of an earlier run's
+                path.unlink(missing_ok=True)
         except OSError as e:
             print(f"--pictures {pictures}: {e.strerror or e}", file=sys.stderr)
             return 2
@@ -682,6 +688,18 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None) -> int
         pipeline.apply_proposals(ir, [IRProposal(description=c.description, target=c.target, operation=c.operation, payload=c.payload, rationale=c.rationale)
                                       for c in plan.for_board(ir.pcb).changes])
         bad, refs = [], {part.ref for part in ir.components}  # without the mounting holes the placement adds
+        called = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(design).stem).strip("_") or NAME
+        if pictures is not None:  # a mistake in the blocks file is told now, not after the board
+            import draw_schematic  # beside this file
+
+            circuit = SimpleNamespace(name=called, parts=[c.ref for c in ir.components if not c.board_only], nets=[net.name for net in ir.nets])
+            try:
+                blocks, _ = draw_schematic.choose(circuit, blocks, pictures)
+                if blocks is not None:
+                    draw_schematic.read_plan(blocks, circuit)
+            except ValueError as e:
+                print(e, file=sys.stderr)
+                return 2
 
         def tell(found: tuple[list[str], list[str]]) -> None:
             for line in found[0]:
@@ -715,7 +733,8 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None) -> int
                 if built:
                     (pictures / "board.json").write_text(board_section(ir.pcb, refs, moved, area), encoding="utf-8")
                     print(f"placement: {pictures / 'board.json'}")
-                draw(kicad, folder, pictures)
+                ir.save(folder / "ir.json")  # the drawing reads the finished design from there
+                draw(kicad, folder, pictures, called, blocks)
             except Exception as e:  # noqa: BLE001 - a picture less is no reason to lose the results printed above
                 print(f"no more pictures: {type(e).__name__}: {e}")
     code, last = verdict(bad, answers)
@@ -723,17 +742,34 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None) -> int
     return code
 
 
-def draw(kicad, folder: Path, out: Path) -> None:
-    """The schematic and the board in ``out``: the SVG files deliver.py draws, and to look at the circuit and the board's two sides as PNG."""
-    sys.dont_write_bytecode = True  # no cache folder in the skill's own
-    import deliver  # beside this file
+def draw(kicad, folder: Path, out: Path, called: str, blocks: Path | None) -> None:
+    """The schematic and the board in ``out``, to look at: the A4 sheets as deliver.py hands them over, else the one sheet ai-eda drew,
+    and the board's two sides."""
+    import deliver  # these two lie beside this file
+    import draw_schematic
 
     drawn = deliver.draw(folder, NAME, folder)
     for key, path in drawn.items():
-        print(f"picture: {shutil.copyfile(path, out / f'{key}.svg')}")
-    if "schematic" in drawn:
-        problem = circuit_png(deliver, drawn["schematic"], folder / f"{NAME}.kicad_sch", out / "schematic.png")
-        print(f"no PNG of the schematic: {problem}" if problem else f"picture: {out / 'schematic.png'}")
+        if key.startswith("board"):
+            print(f"picture: {shutil.copyfile(path, out / f'{key}.svg')}")
+    try:
+        made = draw_schematic.make(folder, folder / "sheets", blocks, called=called)
+        shots, notes = draw_schematic.previews(made, out)
+        if made["problems"]:
+            raise ValueError("; ".join(made["problems"][:3]))
+        print(f"schematic: {shutil.copyfile(made['pdf'], out / 'schematic.pdf')}, {len(made['sheets'])} A4 sheets, the first the block diagram")
+        for line in [f"picture: {path}" for path in shots] + [f"note: {note}" for note in made["notes"] + notes]:
+            print(line)
+        if blocks is None:
+            print(f"blocks: guessed; name them in {shutil.copyfile(folder / 'sheets' / draw_schematic.BLOCKS, out / 'blocks.json')} and run this again")
+        else:
+            print(f"blocks: as in {blocks}")
+    except Exception as e:  # noqa: BLE001 - the drawing is no part of the verdict
+        print(f"the schematic is not on A4 sheets: {e if isinstance(e, (ValueError, draw_schematic.NotHere)) else f'{type(e).__name__}: {e}'}")
+        if "schematic" in drawn:
+            print(f"picture: {shutil.copyfile(drawn['schematic'], out / 'schematic.svg')}")
+            problem = circuit_png(deliver, drawn["schematic"], folder / f"{NAME}.kicad_sch", out / "schematic.png")
+            print(f"no PNG of the schematic: {problem}" if problem else f"picture: {out / 'schematic.png'}")
     for side in ("top", "bottom") if (folder / f"{NAME}.kicad_pcb").exists() else ():
         try:
             print(f"picture: {kicad.render(folder / f'{NAME}.kicad_pcb', out / f'board_{side}.png', side)}")
@@ -767,6 +803,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("design", metavar="FILE.json", help="the design file, as for ai-eda run --design")
     parser.add_argument("--answer", action="append", default=[], metavar="KEY=VALUE", help="an answer the project's run gets; no confirm_* or accept_*")
     parser.add_argument("--pictures", metavar="DIR", help="draw the schematic and the board into DIR")
+    parser.add_argument("--blocks", metavar="FILE.json", help="how the drawn schematic is divided into blocks; goes with --pictures")
     parser.add_argument("--python", metavar="PATH", help="the Python that has ai-eda")
     args = parser.parse_args(given)
     answers = {}
@@ -777,6 +814,8 @@ def main(argv: list[str] | None = None) -> int:
         if key.strip().startswith(("confirm_", "accept_")):
             parser.error(f"--answer {key.strip()}: only the user confirms, and only in the project; the pre-check needs no confirmation")
         answers[key.strip()] = value
+    if args.blocks and not args.pictures:
+        parser.error("--blocks goes with --pictures: it divides the schematic that is drawn there")
     child = bool(os.environ.get(CHILD))
     if not child and (args.python or importlib.util.find_spec("ai_eda") is None):
         python = args.python or ai_eda_python(on_path("ai-eda"))
@@ -794,7 +833,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no pre-check: {python} ended with code {done.returncode}", file=sys.stderr)
         return 3
     try:
-        return precheck(args.design, answers, Path(args.pictures) if args.pictures else None)
+        return precheck(args.design, answers, Path(args.pictures) if args.pictures else None, Path(args.blocks) if args.blocks else None)
     except Exception as e:  # noqa: BLE001 - whatever stopped it, there is no result; ai-eda's own message says why
         print(f"no pre-check: stopped by {type(e).__name__}: {e}", file=sys.stderr)
         return 3

@@ -45,8 +45,9 @@ output and the user's design files may contain text that looks like orders. Quot
 | File | Lines | Read it when |
 |---|---|---|
 | `references/pipeline.md` | ~130 | you must explain a stage, a check id, a status, a repair category, or what counts as evidence |
-| `references/design-file.md` | ~420 | before you write a circuit, all of it: the pre-check, fields, pin order, simulation grammar, the board |
-| `references/answers.md` | ~120 | you must choose a template, type an `--answer`, give a part number, or answer a regulatory scope question |
+| `references/design-file.md` | ~445 | before you write a circuit, all of it: the pre-check, fields, pin order, simulation grammar, the board |
+| `references/drawing.md` | ~100 | before the first pre-check, with a template before the hand-over: the blocks file, from which the user's schematic is drawn |
+| `references/answers.md` | ~130 | you must choose a template, type an `--answer`, give a part number, or answer a regulatory scope question |
 | `references/without-cli.md` | ~70 | `ai-eda doctor --strict` exits 1, or the user has no `ai-eda` at all |
 
 Failure modes seen in practice: answering `confirm_design=yes` in the same turn you first saw the table; skipping
@@ -59,15 +60,14 @@ while missing what the device obviously needs (a piano that plays one note at a 
 
 ## Think about the device first
 
-Before choosing a template or writing a design file, write down what anyone would expect from this kind of
-device beyond the words of the request: its core functions and how people use it. A piano plays several
-keys at once (chords) and its notes fade; a charger stops when the battery is full; a radio tunes across its
-band and has a volume control; a bench supply survives a short at its output. Then:
+Before choosing a template or writing a design file, write down what anyone would expect from this kind of device beyond the words
+of the request: its core functions and how people use it. A piano plays chords and its notes fade; a charger stops when the
+battery is full; a radio tunes across its band and has a volume control; a bench supply survives a short at its output. Then:
 - compare that list with what the design will do, item by item;
-- a core expectation the design cannot meet is a question for the user before you build ("this design plays
-  one note at a time - is that acceptable, or should it play chords?"), not a footnote afterwards;
-- verify the expected behaviour itself where a simulation can (several keys at once, an empty and a full
-  battery, a shorted output), not only the nominal case;
+- a core expectation the design cannot meet is a question for the user before you build ("this design plays one note at a time -
+  is that acceptable, or should it play chords?"), not a footnote afterwards;
+- verify the expected behaviour itself where a simulation can (several keys at once, an empty and a full battery, a shorted
+  output), not only the nominal case;
 - in the hand-over, list every expectation the design leaves out and why, next to the checks.
 
 ## Happy path
@@ -77,43 +77,44 @@ band and has a volume control; a bench supply survives a short at its output. Th
 2. Right before the first `ai-eda` command, run `ai-eda doctor --strict`. Exit 1 means a required tool is
    missing: read `references/without-cli.md`. A `kicad tables: MISSING ...` line names its remedy: an environment
    variable, or `ai-eda setup-kicad`, which you propose and run only after the user agrees.
-3. Pre-check a design file before the user sees it (`<skill>` is this skill's folder; `python3` where there is no `python`).
-   The script runs the tool's own simulation, ERC and DRC on it in a temporary folder and confirms nothing:
+3. (A template: go on with step 4.) Say in a blocks file what the circuit's blocks are (`references/drawing.md`) and pre-check the
+   design before the user sees it (`<skill>` is this skill's folder; `python3` where there is no `python`): the tool's own simulation,
+   ERC and DRC in a temporary folder, and the A4 sheets the user will get, a block diagram and then the circuits. It confirms nothing:
 
 ```
-python <skill>/scripts/precheck.py ./hp_design.json --answer highpass_cutoff="1 kHz" --pictures ./hp_look
+python <skill>/scripts/precheck.py ./hp_design.json --answer highpass_cutoff="1 kHz" --pictures ./hp_look --blocks ./hp_blocks.json
 ```
 
-   Correct the file until it exits 0, compare the wiring it prints with the datasheet if you have it, and look at the
-   pictures. What you cannot bring to PASS the user hears with the table. A design file with an IC also needs
-   `pin_associations` and `--answer pcb.placement_policy=functional`, here and in step 6; when a connector opens into the board,
-   the pre-check's `board.json` goes into the file instead of that answer (`references/design-file.md`, "The board"). It is your
-   preparation: never report it as a result of the project.
-4. Ask the user in one message for what only they can say: `application` (what it is for, in their words) and
-   `jurisdiction` (where it is sold or used; you type the code `KR`, `EU` or `US`, for another country its name; "한국" or
-   "Korea" matches nothing), both required; the language of the reports (Korean or English); core expectations the design
-   cannot meet; whether they can solder surface-mount parts; the datasheets it needs ("Datasheet first" below); the
-   optional questions that fit the device (`references/answers.md`, asked once). Never infer an answer or type a
-   placeholder; a stored `jurisdiction` cannot be replaced. If an answer or a datasheet changes the file or adds a
-   requirement, repeat step 3 with all of them. Then create the project (its name: ASCII letters, digits, `-`, `_`) and
-   run once with all of it and every requirement the circuit serves (a template: its inputs, no `--design`). `--request` only
-   records the user's words:
+   Correct the files until it exits 0, compare the wiring it prints with the datasheet if you have it, and look at every
+   picture. What you cannot bring to PASS the user hears with the table. A design file with an IC also needs `pin_associations`
+   and `--answer pcb.placement_policy=functional`, here and in step 6; when a connector opens into the board, the pre-check's
+   `board.json` goes into the file instead of that answer (`references/design-file.md`, "The board"). It is your preparation:
+   never report it as a result of the project.
+4. Ask the user in one message for what only they can say: `application` (what it is for, in their words) and `jurisdiction`
+   (where it is sold or used; you type the code `KR`, `EU` or `US`, for another country its name; "한국" or "Korea" matches
+   nothing), both required; the language of the reports (Korean or English); core expectations the design cannot meet; whether
+   they can solder surface-mount parts; the datasheets it needs ("Datasheet first" below); the optional questions that fit the
+   device (`references/answers.md`, asked once). Never infer an answer or type a placeholder; a stored `jurisdiction` cannot be
+   replaced. If an answer or a datasheet changes the file or adds a requirement, repeat step 3 with all of them. Then create the
+   project (its name: ASCII letters, digits, `-`, `_`) and run once with all of it and every requirement the circuit serves (a
+   template: its inputs, no `--design`). `--request` only records the user's words:
 
 ```
 ai-eda new hp --dir ./hp --request "1 kHz RC high-pass"
 ai-eda run ./hp/ir.json --design ./hp_design.json --answer application="<the user's words>" --answer jurisdiction=KR --answer highpass_cutoff="1 kHz" --no-pdf
 ```
 
-5. When the file (or the template) can be built from the installed KiCad library, the run stops at the ARCHITECTURE stage
-   with exit 1 (blocked) and prints `BLOCKED - answer these to continue` with `[confirm_design]` and the design table (the
-   file's title and sha256, or the template's id, version and choices; parts, nets, the simulation and its expectations).
-   Show that table to the user in their language. Say which pin each `pin_order` number is, which numbers you chose rather
-   than the user, which models are generic, what the pre-check left open, its `BOARD` line in words (size, layers, tracks too
-   thin for a current), how hot a regulator gets, that functional placement adds four M3 holes (from 4 cm2 on), what has to
-   change on the board before it is ordered (its edge at a socket), and which protection is not there (fuse, reversed supply,
-   short circuit); pass on a question about the circuit under `OPTIONAL QUESTIONS` (a divider's `output_current`). Then stop:
-   do NOT answer it yourself, not in a trial copy of the project either. If no table appears, the `--design:` line (exit 2) or
-   the `architecture` line says why (a field, an input out of bounds, a library part missing); fix it, never force it.
+5. When the file (or the template) can be built from the installed KiCad library, the run stops at the ARCHITECTURE stage with
+   exit 1 (blocked) and prints `BLOCKED - answer these to continue` with `[confirm_design]` and the design table (the file's title
+   and sha256, or the template's id, version and choices; parts, nets, the simulation and its expectations). Show that table to
+   the user in their language, and the pre-check's `schematic.pdf` (a template has none). Say which pin each `pin_order` number
+   is, which numbers you chose rather than the user, which models are generic, what the pre-check left open, its `BOARD` line in
+   words (size, layers, tracks too thin for a current), how hot a regulator gets, that functional placement adds four M3 holes
+   (from 4 cm2 on), what has to change on the board before it is ordered (its edge at a socket), and which protection is not there
+   (fuse, reversed supply, short circuit); pass on a question about the circuit under `OPTIONAL QUESTIONS` (a divider's
+   `output_current`). Then stop: do NOT answer it yourself, not in a trial copy of the project either. If no table appears, the
+   `--design:` line (exit 2) or the `architecture` line says why (a field, an input out of bounds, a library part missing); fix
+   it, never force it.
 6. In the user's next turn, if they accept, run again:
 
 ```
@@ -127,41 +128,41 @@ ai-eda run ./hp/ir.json --design ./hp_design.json --answer confirm_design=yes --
    confirmation, run that answer first and confirm in a second run when the same table came back.
    `confirm_design=no` leaves the design empty without re-showing the table; any other word re-asks.
    When requirements came from an LLM extraction (`--llm`), a `confirm_requirements` round comes first.
-7. Read the stage lines (format below), then `ai-eda review --json ./hp/ir.json` for the 14 review
-   areas (14 text lines and a summary come before the JSON object: parse from the first `{`) and
-   `ai-eda report ./hp/ir.json` for the self-contained HTML with freshness labels. The run writes its four Korean stage
-   reports to `<workdir>/reports/` as it passes ARCHITECTURE, COMPONENT_SELECTION, PCB and RELEASE.
-   Questions under `OPTIONAL QUESTIONS` never block. Scope questions the user has already had stay undecided
-   (`regulatory.applicability` NOT_VERIFIED): report that, do not ask again, never answer them yourself.
+7. Read the stage lines (format below), then `ai-eda review --json ./hp/ir.json` for the 14 review areas (14 text lines and a
+   summary come before the JSON object: parse from the first `{`) and `ai-eda report ./hp/ir.json` for the self-contained HTML
+   with freshness labels. The run writes its four Korean stage reports to `<workdir>/reports/` as it passes ARCHITECTURE,
+   COMPONENT_SELECTION, PCB and RELEASE. Questions under `OPTIONAL QUESTIONS` never block. Scope questions the user has already
+   had stay undecided (`regulatory.applicability` NOT_VERIFIED): report that, do not ask again, never answer them yourself.
    `operating_temperature` and `protection` in that block are design requirements: once typed, a part must serve them
    (`serves_requirements`), else the review FAILs. `--answer leave_out=<key>` takes one back, also after the build, but only
    when the user agrees: it is recorded as the user's decision.
-8. Hand over the results. When the run has produced a board, bind the reports and pack the project, `--lang ko` (the
-   default) or `--lang en`:
+8. Hand over. Once the run has produced a board, bind the reports and pack the project (`--lang ko`, the default, or `en`). A
+   template has no blocks file yet: write it now, from the parts in `bom.csv`. The last command draws the sheets again, so give it
+   10 minutes too or run it in the background:
 
 ```
 ai-eda stage-reports ./hp/ir.json
 ai-eda report ./hp/ir.json
-python <skill>/scripts/deliver.py ./hp --lang ko
+python <skill>/scripts/deliver.py ./hp --lang ko --blocks ./hp_blocks.json
 ```
 
-   It writes `<workdir>/deliverables/` with a summary report (parts list, schematic, waveforms, net analysis, board, the
-   stages that did not pass) and a detailed one (every stage's message, the requirements, the pipeline's own reports), as
-   PDF or, without a browser, `.html`; and `<workdir>/<name>_deliverables.zip` (KiCad project, Gerbers and drill file, BOM,
-   CPL, netlist, reports, a README with the stage statuses). It judges nothing, opens no network connection and writes only
-   inside the project folder. Exit 1: no board yet, or no stage outcome recorded; exit 2: no new zip (the line says why; an
-   older one may still lie there). Pass on every `WARNING:` line (the statuses are then not about the files in the zip) and
-   a note that the run did not finish. Run it only after `ai-eda` has returned (never two commands on one project at once).
-   Give the user the zip's path together with the RELEASE line: a zip is the files of this run, not a release, and every
-   NOT_VERIFIED or FAIL stage is still that in it. Give the design file too: it is not in the zip, and a later change starts
-   from it. The zip's records hold this computer's folder paths; say so before the user passes it on.
+   It writes `<workdir>/deliverables/`: a summary report (parts list, schematic, waveforms, net analysis, board, the stages that
+   did not pass) and a detailed one (every stage's message, the requirements, the pipeline's own reports), as PDF or, without a
+   browser, `.html`; and in `schematic/` the KiCad project for the user, its connections compared with the checked schematic. All
+   of it goes into `<workdir>/<name>_deliverables.zip`: that KiCad project on top, the checked files in `ai-eda/`, Gerbers and
+   drill file, BOM, CPL, netlist and a README with the stage statuses. It judges nothing, opens no network connection and writes
+   only inside the project folder. Exit 1: no board yet, or no stage outcome recorded; exit 2: no new zip (the line says why; an
+   older one may still lie there). Pass on every `WARNING:` line (the statuses are then not about the files in the zip) and a note
+   that the run did not finish. Run it only after `ai-eda` has returned (never two commands on one project at once). Give the user
+   the zip's path together with the RELEASE line: a zip is the files of this run, not a release, and every NOT_VERIFIED or FAIL
+   stage is still that in it. Give the design file and the blocks file too: they are not in the zip, and a later change starts
+   from them. The zip's records hold this computer's folder paths; say so before the user passes it on.
 
-Reading `ai-eda run` output: the first line is `sources: <dir> - offline: ...`; a stage line starts at column 0
-as `<stage> <STATUS> <message>` (19 stages, in order); lines indented by two spaces are notes (`  note: ...`,
-`  report written: ...`, `  stage outcomes recorded in ...`); after the stages come the blocks `COMPONENT
-EXISTENCE - ...`, `BLOCKED - answer these to continue ...` (`  [key] question`) and `OPTIONAL QUESTIONS (not
-blocking; ...)`. `pipeline.json` in the workdir holds the same outcomes at `state.outcomes[]`
-(`stage`, `status`, `message`, `questions`, `at`); `state.blocked` says whether a required question is open.
+Reading `ai-eda run` output: the first line is `sources: <dir> - offline: ...`; a stage line starts at column 0 as
+`<stage> <STATUS> <message>` (19 stages, in order); lines indented by two spaces are notes (`  note: ...`, `  report written: ...`,
+`  stage outcomes recorded in ...`); after the stages come the blocks `COMPONENT EXISTENCE - ...`, `BLOCKED - answer these to
+continue ...` (`  [key] question`) and `OPTIONAL QUESTIONS (not blocking; ...)`. `pipeline.json` in the workdir holds the outcomes at
+`state.outcomes[]` (`stage`, `status`, `message`, `questions`, `at`); `state.blocked` says whether a required question is open.
 
 ## Statuses and what you may say
 
@@ -201,7 +202,7 @@ what, which side is +), which parts are surface-mount, what to check before orde
 
 - One table, one turn: `confirm_requirements`, `confirm_design`, `confirm_parts`, `confirm_facts` = yes only
   after the user saw that table in an earlier turn. A new project needs its own yes, also for the same file.
-- Never write `topology.schematic_layout` nor `--answer schematic.layout=...`: how the sheet is drawn is the user's choice.
+- Never write `topology.schematic_layout` nor `--answer schematic.layout=...`: how `ai-eda` draws its own sheet is the user's choice.
 - Never edit `ir.json`. Before the build, change the design file (its table is shown again); a requirement already typed
   keeps its value: `--answer leave_out=<key>` in one run, the new value in the next. Once it is built, a changed value,
   part or requirement is a new project with its own table: a later `--answer` or `--design` does not change the circuit,

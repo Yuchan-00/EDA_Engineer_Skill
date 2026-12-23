@@ -24,7 +24,7 @@ for their decision; run it yourself only when they agreed to that very command. 
   the IR; ERC, DRC and the gerber/drill stage are NOT_VERIFIED, KiCad's STEP/GLB/render exports are skipped
   with a note only (the built-in 3D preview still compiles). Say so in "Tools not run and why". The pre-check of a design
   file then ends with exit 1 because ERC and DRC are NOT_VERIFIED: judge the lines it does print, and tell the user with
-  the table what nobody checked.
+  the table what nobody checked. The A4 sheets of `drawing.md` are not drawn either: the zip holds the tool's own KiCad files.
 - `kicad libs: NOT FOUND` (no KiCad at all): no template and no design file can build, because every part's symbol and
   footprint are copied from the KiCad library. Measured: the ARCHITECTURE stage prints
   `template divider not proposed: symbol Device:R not found in the KiCad libraries []`, the design stays
