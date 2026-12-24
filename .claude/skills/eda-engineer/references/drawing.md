@@ -18,14 +18,16 @@ python <skill>/scripts/deliver.py ./hp --lang ko --blocks ./hp_blocks.json
 - The pre-check draws before the confirmation: `schematic.pdf` for the user, `sheet01_*.png`, `sheet02_*.png` ... for you to look at.
 - `deliver.py` draws the built project into `<workdir>/deliverables/schematic/`, shows the sheets in the summary report and puts that
   KiCad project on top in the zip; the files `ai-eda` checked lie there in the folder `ai-eda/`.
-- The middle command draws alone, after a change of the blocks file. Every drawing takes half a minute to several minutes (144 parts on
-  nine sheets: up to ten on a slow computer): give it that time or run it in the background.
+- The middle command draws alone, after a change of the blocks file, once the project is built; before that (`there is no .../ir.json`)
+  run the pre-check again. A drawing takes about 20 seconds to several minutes (144 parts on nine sheets: up to ten on a slow
+  computer): give it that time or run it in the background.
 - A template has no pre-check: write the file after the build (`<workdir>/bom.csv` lists the parts), look at the sheets of the
   middle command, then run `deliver.py` with it.
 
-Without `--blocks` each of them takes the `blocks.json` of its own folder (`./hp_look`, `<workdir>/deliverables/schematic`): the division
-of the last drawing, with what was changed in it since. Where there is none, or parts have come or gone, the division is guessed from the
-connections and written there: a start to edit, never what the user should get.
+Without `--blocks` each of them takes the `blocks.json` of its own folder (`./hp_look`, `<workdir>/deliverables/schematic`), if one lies
+there. Where there is none, or parts have come or gone since a guess that nobody changed, the division is guessed from the connections
+and written there: a start to edit, never what the user should get. A file you changed is never replaced: it stops with exit 2 and names
+the parts that are missing.
 
 ## The blocks file
 
@@ -57,7 +59,7 @@ connections and written there: a start to edit, never what the user should get.
 | `from` | `{"NET": "block id"}`, where a net comes from when the connections do not tell; `["mcu", "radio"]`: both send; of a supply the first feeds the second, which feeds the rest: `["charger", "battery"]`; `*` in a net's name stands for any text |
 | `meaning` | `{"NET": "speed"}`, words printed beside a net's name on the main sheet, for names the user cannot know; `*` as in `from` |
 | `captions` | `{"U4": "amplifies 20 times", "R5 R6": "trips at 2.45 V"}`, a few words printed beside a part, or a group of parts of one block, where the parts alone do not tell a learner what they do. Blocks that share a sheet get their titles there without it |
-| `supplies` | all the nets drawn as supply symbols instead of wires, when the choice made is wrong: the list replaces it. Grounds always are |
+| `supplies` | the nets that count as supplies, when the choice made is wrong: the list replaces it. Which of them are symbols and which wires, see below; grounds are always symbols |
 | `pages` | `"one"` puts all blocks on one circuit sheet, `"each"` gives every block its own, `[["input", "supply"], ["left", "right"]]` says which share one; else up to 18 parts share one: a small circuit whole, small blocks with those that follow them in the file, but equal ones only all together or each alike |
 
 How to divide:
@@ -65,31 +67,45 @@ How to divide:
   most), in the order the signal takes; 5 to 18 parts each read best.
 - A bypass capacitor goes with its IC, a pull-up with the pin it holds, a connector with the block it serves. Mounting holes and unused
   pins are no function: they go into the last block, not into one of their own, and a net called `NC`, `NC2`, `NC_A` ... gets no arrow.
-- Equal channels are drawn alike when their parts are numbered in the same order (`R1 R2 C1`, `R3 R4 C2`): large ones, such as three
-  half bridges or two amplifiers, as blocks of their own that follow each other, small ones, such as the filters of three sensors at
-  one connector, together in one.
+  The block with the connector of a supply is drawn as its source: give that connector a block of its own, or one with the fuse and the
+  bulk capacitor, not the one with a bias divider. Of a dual potentiometer `RV1` the halves `RV1A` and `RV1B` may stand in two blocks.
+- Equal channels are drawn alike when their parts are numbered in the same order (`R1 R2 C1`, `R3 R4 C2`) and their nets have names of
+  about the same length: large ones, such as three half bridges or two amplifiers, as blocks of their own that follow each other, small
+  ones, such as the filters of three sensors at one connector, together in one.
 - The sheets print what the design file says. `"value": "PUMP"` beside a connector tells the reader what `J2` is; without such a value
-  the text of its `in` or `out` is printed. A supply net has `"kind": "power"` there: that is what makes it a symbol at every pin. On
-  the main sheet the supplies on the way from an input of the board to what leaves it are red arrows; one that only feeds the chips of
-  several blocks is named in their boxes. A block that only measures a supply gets it as a signal, with the number of its sheet.
-- A bypass capacitor is drawn beside the IC that `topology.pin_associations` names for it, else beside the only one of its block.
+  the text of its `in` or `out` is printed.
+- A supply net has `"kind": "power"` in the design file: that makes it a symbol at every pin. On the sheet it comes from, one above ground
+  is a wire instead, unless more than ten pins are on it there, or several ICs and a bypass capacitor of one of them; to have symbols there
+  too, give the block of its connector a sheet of its own in `pages`. On the main sheet a supply is a red arrow to up to three blocks; one that lies
+  off the way of the power to an output, to up to two (to one, where there are more than six blocks). One that feeds more is named in the
+  boxes instead: both are right. A block that only measures a supply gets it as a signal, with the number of the sheet it comes from.
+- The arrow of a supply starts at a battery, a USB socket, a connector in `in` that brings nothing else, a regulator, a rectifier, a
+  converter (one on a header needs a reference such as `U1`, not `J1`) or, where none of them feeds it, a development board, and is
+  followed through fuses, diodes, switches and transistors. A plug that carries signals too may as well take the supply: it counts when
+  it is the only way in, or when its value or its text in `in` ends with what it is, a battery or a cell. Where two blocks can feed a
+  supply the line has no head until `from` names the block, but a battery is drawn as charged by the other one. Look at every red
+  arrow: `from` corrects one that starts at the wrong block, too.
+- A bypass capacitor is drawn beside the IC of its block that `topology.pin_associations` names for it, else beside the only one there. On
+  a sheet too full for that the capacitors stand side by side.
 
 ## Look at every sheet, then change the file
 
 - Main sheet: does every arrow go from the source to the user? A line without a head means that the connections do not tell: name the
   block in `from`. Can someone who does not know the circuit say what each block does, and what is plugged in where?
 - Circuit sheets: can the signal be followed from left to right, does a transistor or a LED stand the way it is usually drawn, does a
-  wire go a long way round? Then `try` another arrangement; the others stay as they are. When the same one comes back, the search found
-  none better: divide the block otherwise. A crowded sheet is divided into two blocks. On a sheet with several stages (protection,
-  divider, filter, latch) every stage has its `captions`, with the number that was chosen for it.
+  wire go a long way round? Then `try` another arrangement; the others stay as they are, but for blocks with the same circuit, which
+  change with it. When the same one comes back, the search found none better: divide the block otherwise. A crowded sheet is divided
+  into two blocks. On a sheet with several stages (protection, divider, filter, latch) every stage has its `captions`, with the number
+  that was chosen for it and what a reader needs to get there: "2.45 V = 1.65 V + 20 A x 40 mV/A", not "2.45 V = 20 A".
 - A `note:` line names what the script could not solve: a text that touches something, or `captions` that found no room beside their
   parts (`try`, or fewer words), nets without a source (`from`), connectors that no block names (`in`, `out`), a supply that cannot be a
   symbol, more blocks than the main sheet holds.
 - A signal at more than twelve pins of a sheet (a keypad's common line) is shown by its name at each of them, not by wires. A part that is
   larger than an A4 sheet, such as a chip with 144 pins, stops the drawing, and the message names it: the tool's own sheet is then used.
 - The connections need no look: the script compares KiCad's own netlist of the new sheets with that of the checked schematic, and ERC and
-  DRC of both. `PROBLEM` (exit 1) means that they differ or that a check finds more: these files go into `schematic_rejected/` and are
-  not handed over; the reports then show the tool's own sheet.
+  DRC of both. `PROBLEM` (exit 1) means that they differ, that a check finds more, that a block does not fit on an A4 sheet (divide it),
+  that a part is drawn twice or that KiCad wrote no PDF: these files go into `schematic_rejected/` and are not handed over; the reports
+  then show the tool's own sheet, and `deliver.py` says why in a `note:`.
 
 Say it as it is: the drawn sheets hold the same parts and connections as the checked schematic, compared by KiCad. The stage results stay
 those of the checked files.

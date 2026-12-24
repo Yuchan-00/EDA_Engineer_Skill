@@ -32,7 +32,7 @@ def width_of(text: str, size: float, outline: bool) -> float:
     """mm that ``text`` needs, in KiCad's font or in an outline font."""
     if not outline:
         return text_width(text, size)
-    return size * sum(1.36 if ord(c) >= 0x1100 else 0.4 if c in " .,:;'|!ilI()[]" else 0.92 if c in "MWmw@%" else 0.76 if c.isupper() or c.isdigit() else 0.66
+    return size * math.fsum(1.36 if ord(c) >= 0x1100 else 0.4 if c in " .,:;'|!ilI()[]" else 0.92 if c in "MWmw@%" else 0.76 if c.isupper() or c.isdigit() else 0.66
                       for c in text)
 
 
@@ -263,12 +263,15 @@ class Roads:
                 heapq.heappush(heap, (price + left(*node), price, node, d))
 
         if tree:
-            ends = {path[i] for path in tree for i in (0, 1, 2, -1, -2, -3) if len(path) > 5}
-            for path in tree:
-                for node in path:
-                    if node not in ends and self.used[node].get(bundle) != 3 and len(self.used[node]) == 1:
-                        for d in ((1, 3) if self.used[node][bundle] == 1 else (0, 2)):
-                            push(node, d, self.BRANCH, None)
+            ends = {node for path in tree if len(path) > 5 for node in path[:3] + path[-3:]} - set(branches(tree))
+            legs = {(a, (b[0] - a[0], b[1] - a[1])) for path in tree for line in (path, path[::-1]) for a, b in zip(line, line[1:])}
+            bent, heads = {node for path in tree for node in path if self.used[node][bundle] == 3}, {node for path in tree for node in path[-6:]}
+            for node in {node for path in tree for node in path} - ends:
+                if len(self.used[node]) == 1:  # one dot for two branches, or two that stand well apart, and not right before an arrow head
+                    crowded = node not in bent and any(0 < abs(node[0] - x) + abs(node[1] - y) < 4 for x, y in bent)
+                    for d in range(4):
+                        if (node, WAYS[d]) not in legs:
+                            push(node, d, self.BRANCH + (self.TURN if crowded else 0) + (4 if node in heads else 0), None)
         for node, (out, price) in (self.free_doors(bundle, source, 5) or self.free_doors(bundle, source, 3)).items():
             push(node, WAYS.index(out), price + (12 if tree else 0), None)
         while heap:
@@ -334,17 +337,17 @@ class Roads:
     def run(self, bundles: list, rounds: int = 4) -> float:
         def far(i: int) -> int:
             a = self.boxes[bundles[i].source]
-            return sum(abs(self.boxes[t].x - a.x) + abs(self.boxes[t].y - a.y) for t in bundles[i].targets)
+            return math.fsum(abs(self.boxes[t].x - a.x) + abs(self.boxes[t].y - a.y) for t in bundles[i].targets)
 
         costs = {i: self.connect(i, bundles[i].source, bundles[i].targets) for i in sorted(range(len(bundles)), key=lambda i: (far(i), i))}
         for _ in range(rounds):
-            before = sum(costs.values())
+            before = math.fsum(costs.values())
             for i in sorted(costs, key=lambda i: (-costs[i], i)):
                 self.clear(i)
                 costs[i] = self.connect(i, bundles[i].source, bundles[i].targets)
-            if sum(costs.values()) >= before - 1e-9:
+            if math.fsum(costs.values()) >= before - 1e-9:
                 break
-        return sum(costs.values())
+        return math.fsum(costs.values())
 
 
 def corners(path: list) -> list:
@@ -364,8 +367,8 @@ def meet(a: tuple, b: tuple, room: float = 0.0) -> bool:
 
 
 def branches(paths: list) -> list:
-    """The nodes where an arrow of a signal leaves another one, in the order of the arrows."""
-    return [path[0] for path in paths if any(path[0] in other for other in paths if other is not path)]
+    """The nodes where an arrow of a signal leaves another one, in the order of the arrows, each once."""
+    return list(dict.fromkeys(path[0] for path in paths if any(path[0] in other for other in paths if other is not path)))
 
 
 def name_places(paths: list, wide: float, high: float) -> list:

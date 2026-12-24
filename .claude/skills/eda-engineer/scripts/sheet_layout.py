@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import heapq
+import itertools
 import math
 import random
 import re
@@ -41,7 +42,7 @@ WIDTH = {letter: wide for wide, letters in LETTERS.items() for letter in letters
 
 def text_width(text: str, size: float = SIZE) -> float:
     """mm that ``text`` needs in KiCad's own font."""
-    return size * sum(WIDTH.get(c, 1.6 if ord(c) >= 0x1100 else 1.0) for c in text)
+    return size * math.fsum(WIDTH.get(c, 1.6 if ord(c) >= 0x1100 else 1.0) for c in text)
 
 
 def natural(ref: str) -> tuple:
@@ -217,7 +218,7 @@ def label_box(x: float, y: float, way: tuple, name: str, flag: bool, sheets: str
     """The box of a label at (x, y) whose text runs to ``way``; ``flag``: the pointed frame of a sheet connection, behind it the
     numbers of the ``sheets`` it leads to. A plain name stands over its wire, or to the left of an upright one."""
     if flag:
-        length, before, behind = frame_length(name) + (text_width(sheets) / CELL + 1.3 if sheets else 0), 0.8, 0.8
+        length, before, behind = frame_length(name) + (text_width(sheets) / CELL + 1.5 if sheets else 0), 1.0, 1.0
     else:
         length, before, behind = (text_width(name) + 0.8) / CELL, 1.7, -0.2
     if way[0]:
@@ -333,7 +334,7 @@ class Sheet:
         self.sides = sides or {}  # connector -> LEFT or RIGHT, where it had better stand
         self.mates = mates or {}  # connector -> another one for the same thing, such as the two wires of a battery
         self.homes = homes or {}  # part -> its block, where several blocks share the sheet: their parts keep together
-        self.serves = serves or {}  # bypass capacitor, only symbols at its ends -> (the chip it belongs to, the supply pin of that)
+        self.serves = serves or {}  # bypass capacitor, nothing but a supply and ground at its ends -> (the chip it belongs to, the supply pin of that)
         self.high = high or set()  # nets on the level of a supply, drawn as wires or not
         self.low = low or set()  # nets on the level of ground: the return path through a protection circuit belongs to them
         self.paths = paths or Paths([], {}, {})
@@ -590,6 +591,26 @@ def draw_two(sheet: Sheet, two: Two, upright: bool) -> tuple:
     return s, ((0, reach) if upright else (reach, 0))
 
 
+def channel_of(part: Part) -> tuple | None:
+    """The nets at the two ends of a transistor's channel, which lie opposite each other; None for other parts."""
+    if part.ref[0] != "Q" or len(part.symbol.pins) > 4:
+        return None
+    pins = [p for p in part.symbol.pins if p.number in part.nets]
+    return next(((part.nets[p.number], part.nets[q.number]) for p in pins for q in pins if p.out == (-q.out[0], -q.out[1])), None)
+
+
+def beside_channel(sheet: Sheet, a: str, b: str) -> int:
+    """1 when ``a`` belongs above ``b``, -1 the other way round, for what leads from the gate of a transistor to an end of its channel, such
+    as the resistor that keeps a MOSFET off: it stands beside the transistor. 0 for all else."""
+    for ref in sorted({ref for ref, _ in sheet.pins_of.get(a, ())} & {ref for ref, _ in sheet.pins_of.get(b, ())}, key=natural):
+        ends = channel_of(sheet.parts[ref]) or ()
+        way = sheet.paths.drain(*ends, ref) if (a in ends) != (b in ends) else 0
+        if way:
+            end, upper = a if a in ends else b, ends[0] if way > 0 else ends[1]
+            return 1 if (end == upper) == (end == a) else -1
+    return 0
+
+
 def refs_mixed(two: Two) -> bool:
     """Whether a group side by side begins with another part than a capacitor and ends with one."""
     return two.members[0].refs()[0][0] != "C" and two.members[-1].refs()[0][0] == "C"
@@ -601,6 +622,8 @@ def two_shapes(sheet: Sheet, two: Two) -> list:
     rails = [sheet.roles[n] for n in (two.a, two.b) if sheet.roles[n] in RAILS]
     ways, refs = [], set(two.refs())
     upper, series = sheet.paths.upper(two.a, two.b, refs), sheet.paths.series(two.a, two.b, refs)
+    if not any(ref[0] == "C" for ref in refs):
+        upper = upper or beside_channel(sheet, two.a, two.b)
     for thing, sign in ((two, 1), (two.flipped(), -1)):
         top, bottom = sheet.level(thing.a), sheet.level(thing.b)
         if top >= bottom:  # between two signals: in the way from a supply to ground, in a signal, or across two lines
@@ -802,7 +825,7 @@ def fan_out(sheet: Sheet, nets: dict, out: tuple, body: tuple, framed, shape: Sh
             else:
                 attach_name(shape, sheet, net, x, y, out, path, way)
             boxes = printed(sheet, shape)
-            shape.cost += sum(meet(boxes, other) for other in taken) + 4 * sum(meet(boxes, other) > 0 for other in ways_on)
+            shape.cost += math.fsum(meet(boxes, other) for other in taken) + 4 * sum(meet(boxes, other) > 0 for other in ways_on)
             found.append((shape.cost, shape, boxes))
         return found
 
@@ -819,7 +842,7 @@ def fan_out(sheet: Sheet, nets: dict, out: tuple, body: tuple, framed, shape: Sh
         kept: dict = {}  # the best for every place of the last two: what comes next touches hardly anything before them
         for cost, picked in best:
             for k, (price, _, _) in enumerate(offer):
-                now = cost + price + sum(clash((j, m), (i, k)) for j, m in enumerate(picked)), (*picked, k)
+                now = cost + price + math.fsum(clash((j, m), (i, k)) for j, m in enumerate(picked)), (*picked, k)
                 if picked[-1:] + (k,) not in kept or now < kept[picked[-1:] + (k,)]:
                     kept[picked[-1:] + (k,)] = now
         best = sorted(kept.values())
@@ -1102,18 +1125,13 @@ def channels_of(sheet: Sheet, items: list) -> list:
 def ties_of(sheet: Sheet, items: list, channels: list) -> list:
     """What a reader wants to see together, as ``[(how, one, other)]`` with the numbers of the items. "over": two transistors through
     which one current flows, such as a half bridge. "level": two equal ones that both stand on ground. "near": two connectors for the
-    same thing."""
+    same thing. "beside": a bypass capacitor and its chip, where the supply is a wire."""
     ends = {}
     for i, item in enumerate(items):
-        part = sheet.parts.get(item.key)
-        if part is None or item.key[0] != "Q" or len(part.symbol.pins) > 4:
-            continue
-        pair = next(((p, q) for p in part.symbol.pins for q in part.symbol.pins if p.out == (-q.out[0], -q.out[1]) and p.number in part.nets and q.number in part.nets), None)
-        if pair:
-            a, b = (part.nets[pin.number] for pin in pair)
-            way = sheet.paths.drain(a, b, item.key)
-            if way:
-                ends[i] = (a, b) if way > 0 else (b, a)
+        channel = channel_of(sheet.parts[item.key]) if item.key in sheet.parts else None
+        way = sheet.paths.drain(*channel, item.key) if channel else 0
+        if way:
+            ends[i] = channel if way > 0 else channel[::-1]
     ties = [("over", i, j) for i in ends for j in ends if i != j and ends[i][1] == ends[j][0] and sheet.roles[ends[j][0]] not in RAILS]
     if not channels:
         grounded: dict = {}
@@ -1121,12 +1139,15 @@ def ties_of(sheet: Sheet, items: list, channels: list) -> list:
             if sheet.roles[below] in RAILS:
                 grounded.setdefault(sheet.parts[items[i].key].symbol.name, []).append(i)
         ties += [("level", i, j) for equal in grounded.values() for i, j in zip(equal, equal[1:])]
-    return ties + [("near", i, j) for i, one in enumerate(items) for j, two in enumerate(items[:i]) if mated(sheet, one, two)]
+    near = [("near", i, j) for i, one in enumerate(items) for j, two in enumerate(items[:i]) if mated(sheet, one, two)]
+    ties += [("beside", i, j) for i, one in enumerate(items) for j, two in enumerate(items) if {sheet.serves.get(ref, ("",))[0] for ref in one.refs} == {two.key}]
+    return ties + near
 
 
 GROUPS, ALIKE = 0.15, 0.25  # of all tries move several items as a whole, or the same item of all equal channels
 USUAL = 0.75  # of the turned items get one of their usual shapes, the others any
-STACKED, UNEVEN, AWAY = 24.0, 10.0, 24.0  # at most, for two items that ought to stand one over the other, at one height, near each other
+#: at most, for two items that ought to stand one over the other, at one height, near each other
+STACKED, UNEVEN, AWAY = 24.0, 10.0, 24.0
 TOGETHER = 0.2  # for each node between a part and the middle of its block, where several blocks share a sheet
 UNLIKE, ASKEW = 12.0, 40.0  # what an item costs that stands otherwise than its counterpart in an equal channel, and a channel out of line
 BEND, CROSS, BLOCK, SHORT = 8.0, 14.0, 40.0, 4  # what a corner, a crossing and a thing in the way cost, in nodes of wire
@@ -1321,11 +1342,12 @@ class Placement:
             (ka, xa, ya), (kb, xb, yb) = self.at[a], self.at[b]
             (cxa, cya), (cxb, cyb) = self.items[a].cores[ka], self.items[b].cores[kb]
             dx, dy = abs(xa + cxa - xb - cxb), yb + cyb - ya - cya
-            total += min(STACKED, 3 * dx + (0 if dy > 0 else STACKED)) if how == "over" else min(UNEVEN, abs(dy)) if how == "level" else min(AWAY, 0.5 * (dx + abs(dy)))
+            total += (min(STACKED, 3 * dx + (0 if dy > 0 else STACKED)) if how == "over" else min(UNEVEN, abs(dy)) if how == "level" else
+                      min(AWAY, 0.5 * (dx + abs(dy))) if how == "near" else dx + abs(dy))
         for home in self.homes:
             xs, ys = [self.at[i][1] for i in home], [self.at[i][2] for i in home]
             x, y = sum(xs) / len(xs), sum(ys) / len(ys)
-            total += TOGETHER * (sum(abs(v - x) for v in xs) + sum(abs(v - y) for v in ys) / 2)
+            total += TOGETHER * (math.fsum(abs(v - x) for v in xs) + math.fsum(abs(v - y) for v in ys) / 2)
         for first, *others in self.channels:
             _, x0, y0 = self.at[first[0]]
             for other in others:
@@ -1348,7 +1370,7 @@ class Placement:
             self.lay(net)
         names = list(self.holders)
         self.crossed = sum(self.crossings(self.routes[a], self.routes[b]) for i, a in enumerate(names) for b in names[i + 1:])
-        return sum(self.costs.values()) + CROSS * self.crossed + self.order()
+        return math.fsum(self.costs.values()) + CROSS * self.crossed + self.order()
 
     # the search
     def start(self) -> None:
@@ -1528,7 +1550,7 @@ class Placement:
         for net in touched:
             self.lay(net)
         self.crossed += self.met(touched)
-        return (sum(self.costs.values()) + CROSS * self.crossed + self.order(), *old)
+        return (math.fsum(self.costs.values()) + CROSS * self.crossed + self.order(), *old)
 
     def met(self, touched: set) -> int:
         """How often the wires of these nets cross those of any net."""
@@ -1551,7 +1573,7 @@ class Placement:
 
 # ------------------------------------------------------------------------------------------------ the wires
 
-STEP, TURN_COST, OVER, PRINT, NEAR, SIDE = 2, 14, 34, 40, 3, 9
+STEP, TURN_COST, OVER, PRINT, NEAR, SIDE, TWIN = 2, 14, 34, 40, 3, 9, 8
 FAR = 160  # what a node of a text costs a wire once the text has found no better place
 FLAT, STEEP = 1 | 4, 2 | 8  # the bits of a wire that passes through a node: to the right and left, down and up
 LOST = 1e6
@@ -1602,6 +1624,12 @@ class Wiring:
                     if not here:
                         del self.at[node]
 
+    def twin(self, net: str, node: tuple) -> bool:
+        """Whether a joint of the net here would stand one node from another one, whose dot it would run into, or from the end of a pin."""
+        here = self.at.get(node, {}).get(net, 0)
+        beside = [(node[0] + dx, node[1] + dy) for way, (dx, dy) in enumerate(WAYS) if here >> way & 1]
+        return any(bin(self.at[p][net]).count("1") + (p in self.out) >= 3 or p in self.out and node not in self.out for p in beside)
+
     def search(self, net: str, start: set, goal: set) -> tuple | None:
         """``(cost, nodes)`` of the cheapest way from one group to another."""
         wall, at, text, exits = self.wall, self.at, self.text, self.out
@@ -1617,12 +1645,11 @@ class Wiring:
             if any(n != net for n in here):
                 continue
             bits = here.get(net, 0)
+            joint = 10 if bin(bits).count("1") >= 3 else TWIN if self.twin(net, node) else 0  # four wires in one point are easily misread
             for d in range(4):
                 if bits >> d & 1:
                     continue
-                base = 10 if bin(bits).count("1") >= 3 else 0  # four wires in one point are easily misread
-                if not bits and exits.get(node, d) != d:
-                    base += SIDE
+                base = joint + (SIDE if not bits and exits.get(node, d) != d else 0)
                 seen[(node, d)] = base
                 heapq.heappush(heap, (base + left(*node), base, node, d))
         while heap:
@@ -1655,6 +1682,8 @@ class Wiring:
                     price += self.print
                 if final and not other and exits.get(new, (way + 2) % 4) != (way + 2) % 4:
                     price += SIDE
+                elif final and self.twin(net, new):
+                    price += TWIN
                 for side in ((nx + dy, ny + dx), (nx - dy, ny - dx)):
                     beside = at.get(side)
                     if beside and any(n != net and bits & (FLAT if dx else STEEP) for n, bits in beside.items()):
@@ -1700,13 +1729,13 @@ class Wiring:
         for net in todo:
             self.costs[net] = self.connect(net)
         for _ in range(rounds):
-            before = sum(self.costs.values())
+            before = math.fsum(self.costs.values())
             for net in sorted(todo, key=lambda n: (-self.costs[n], n)):
                 self.clear(net)
                 self.costs[net] = self.connect(net)
-            if sum(self.costs.values()) >= before:
+            if math.fsum(self.costs.values()) >= before:
                 break
-        return sum(self.costs.values())
+        return math.fsum(self.costs.values())
 
     def around(self, text: set) -> float:
         """Another way for the wires that cross ``text``, the names where they stand in the end: now with a wide berth to it."""
@@ -1716,7 +1745,7 @@ class Wiring:
             self.clear(net)
         for net in sorted(crossing, key=lambda n: (self.costs[n], n)):
             self.costs[net] = self.connect(net)
-        return sum(self.costs.values())
+        return math.fsum(self.costs.values())
 
     def lines(self, stops: dict) -> tuple:
         """``(wires, junctions)``: straight pieces between pins, corners and joints; ``stops``: node -> number of pins there."""
@@ -2131,7 +2160,8 @@ def pattern(sheet: Sheet, items: list) -> tuple:
 
     def wired(ref: str) -> tuple:
         part = sheet.parts[ref]
-        return part.symbol.name, tuple((number, names.setdefault(net, len(names)), sheet.level(net)) for number, net in sorted(part.nets.items()))
+        nets = [(i, part.nets[p.number]) for i, p in enumerate(part.symbol.pins) if p.number in part.nets]  # the two of a dual part differ in the numbers
+        return part.symbol.name, tuple((i, names.setdefault(net, len(names)), sheet.level(net)) for i, net in nets)
 
     return tuple((tuple(wired(ref) for ref, *_ in item.shapes[0].parts),
                   tuple((tuple(tuple(turn) for _, _, _, *turn in s.parts), tuple((names.setdefault(net, len(names)), out) for net, _, _, _, out in s.ends),
@@ -2154,15 +2184,18 @@ def draw_sheets(jobs: list, run=map) -> list:
     first, best, more = TRIES if sum(len(g) for groups, _ in plans for g in groups) <= 40 else FEWER
     found: dict = {}  # a group as it is drawn now -> its drawings, the best first
     ready, alone, taken = set(), set(), {}  # alone: the drawing of the group it resembles does not fit it; taken: the places it got from there
+    lead: dict = {}  # the pattern of equal groups -> the one that the others follow since the drawing of the first did not fit it
 
     def keyed() -> dict:
         return {(i, tuple(item.key for item in g), tuple(sorted((net, sheets[i].roles[net]) for item in g for net in item.nets))): (sheets[i], g)
                 for i, (groups, _) in enumerate(plans) for g in groups}
 
-    for turn in range(16):
+    for turn in itertools.count():  # it ends: names come in twelve turns at most, and a group becomes the one that others follow, or stands alone, once
         groups, like = keyed(), {}
         for key, group in groups.items():
             like.setdefault(key if key in alone else pattern(*group), []).append(key)
+        for form, keys in like.items():  # where the widest names have room, those of the others have it too
+            keys.sort(key=lambda key: (key != lead.get(form), -sum(x1 - x0 for item in groups[key][1] for x0, _, x1, _ in (shape.extent() for shape in item.shapes))))
         for keys in like.values():  # a net that has its name on one of several equal groups has it on all
             for same in zip(*([(groups[key][0], net) for net in nets_of(groups[key][1])] for key in keys)):
                 if any(net in sheet.names for sheet, net in same):
@@ -2180,12 +2213,20 @@ def draw_sheets(jobs: list, run=map) -> list:
         for key, drawings in zip(new, search([(*groups[key], [(lot[key] + seed, None) for seed in range(AT_ONCE, first)]) for key in new], run)):
             found[key] = sorted(found[key] + drawings, key=lambda d: d.cost)
         copies = [key for key in groups if model[key] != key and taken.get(key) != found[model[key]][0].at]
+        misfits: dict = {}
         for key, drawings in zip(copies, search([(*groups[key], [(None, found[model[key]][0].at)]) for key in copies], run)):
             if drawings and drawings[0].cost < 1.2 * found[model[key]][0].cost + 60:
                 found[key], taken[key] = drawings, found[model[key]][0].at
             else:
-                alone.add(key)
-        if any(key in alone for key in copies):
+                misfits.setdefault(next(form for form, keys in like.items() if key in keys), []).append(key)
+        for form, keys in misfits.items():
+            if form in lead:
+                alone.update(keys)
+            else:
+                lead[form] = keys[0]
+                found.pop(keys[0], None)
+                ready.discard(keys[0])
+        if misfits:
             continue
         changed = set()
         for key, (sheet, _) in groups.items():
@@ -2208,7 +2249,8 @@ def draw_sheets(jobs: list, run=map) -> list:
     drawings: list = [{} for _ in jobs]
     for key in keyed():  # equal ones together
         drawings[key[0]].setdefault(key if key in alone else model[key], []).append(found[key][0])
-    return [pack(sheet, list(drawn.values()), plan[1], *area) for (sheet, *area), drawn, plan in zip(jobs, drawings, plans)]
+    before: dict = {}
+    return [pack(sheet, list(drawn.values()), plan[1], *area, before) for (sheet, *area), drawn, plan in zip(jobs, drawings, plans)]
 
 
 def in_columns(drawings: list, columns: int, gap: int) -> Drawing:
@@ -2223,52 +2265,92 @@ def in_columns(drawings: list, columns: int, gap: int) -> Drawing:
 
 
 ASIDE = 36  # nodes from the supply symbol of a chip to that of its bypass capacitor at most, one up or down counted as two
+EVEN = 8  # nodes that a bypass capacitor may stand farther off than need be, to stand as those of equal chips do
 
 
-def at_their_chips(sheet: Sheet, kinds: list, wide: int, high: int) -> list:
+def at_their_chips(sheet: Sheet, kinds: list, wide: int, high: int, before: dict) -> list:
     """``kinds`` with the bypass capacitors that nothing but symbols joins to their chip beside the supply symbol of that chip, best with
-    nothing between the two, in one drawing with it. One that finds no room there stays a drawing of its own."""
+    nothing between the two, never nearer to that of another chip and rather well away from it, in one drawing with it. One that finds no
+    room there stays a drawing of its own. ``before``: the places taken so far, on other sheets too, for those of equal chips to stand alike."""
     kinds = [list(kind) for kind in kinds]
-    for one in sorted((d for kind in kinds for d in kind if {ref for ref, *_ in d.shape.parts} <= set(sheet.serves)), key=lambda d: natural(d.shape.parts[0][0])):
+
+    def body(part: tuple) -> tuple:
+        ref, x, y, rot, mirror = part
+        return shifted(sheet.parts[ref].symbol.placed(rot, mirror)[1], x, y)
+
+    def supply_at(host: Drawing, part: tuple, number: str) -> tuple | None:
+        """Where the symbol of the supply at this pin of a drawn part stands."""
+        ref, x, y, rot, mirror = part
+        net, end = sheet.parts[ref].nets[number], sheet.parts[ref].symbol.placed(rot, mirror)[0][number][0]
+        return min(((a, b) for n, _, a, b, _ in host.shape.rails if n == net), key=lambda p: abs(p[0] - x - end[0]) + abs(p[1] - y - end[1]), default=None)
+
+    def seat(one: Drawing) -> tuple | None:
+        """``(kind, number of the drawing with the chip in it, the chip there, its pin, that supply symbol of the chip, and of the capacitor)``."""
         chip, number = sheet.serves[one.shape.parts[0][0]]
-        found = next(((kind, i, part) for kind in kinds for i, d in enumerate(kind) for part in d.shape.parts if part[0] == chip), None)
-        if found is None:
-            continue
-        kind, i, (_, x, y, rot, mirror) = found
-        host, net, (end, _) = kind[i], sheet.parts[chip].nets[number], sheet.parts[chip].symbol.placed(rot, mirror)[0][number]
-        at = min(((a, b) for n, _, a, b, _ in host.shape.rails if n == net), key=lambda p: abs(p[0] - x - end[0]) + abs(p[1] - y - end[1]), default=None)
-        if at is None:
-            continue
+        kind, i, part = next(((kind, i, part) for kind in kinds for i, d in enumerate(kind) for part in d.shape.parts if part[0] == chip), (kinds, 0, None))
+        at = supply_at(kind[i], part, number) if part else None
+        return at and (kind, i, part, number, at, next((a, b) for n, _, a, b, _ in one.shape.rails if n == sheet.parts[chip].nets[number]))
+
+    def places(one: Drawing) -> dict:
+        """``{(sx, sy): how far that is}``: where it has room, from one supply symbol to the other."""
+        there, found = seat(one), {}
+        if not there:
+            return found
+        kind, i, part, number, at, own = there
+        host, net = kind[i], sheet.parts[part[0]].nets[number]
         drawn = host.shape.solid | host.shape.print | {node for _, *line in host.wires for node in run_of(*line)}
-        busy = {(a + dx, b + dy) for a, b in drawn for dx in range(-2, 3) for dy in range(-2, 3)}
-        own, (cx, cy) = one.shape.solid | one.shape.print, next((a, b) for n, _, a, b, _ in one.shape.rails if n == net)
-        best = None
-        for far, sx, sy in sorted((abs(sx) + 2 * abs(sy), sx, sy) for sx in range(-ASIDE, ASIDE + 1) for sy in range(-ASIDE // 2, ASIDE // 2 + 1)
-                                  if (at[0] + sx - cx) % 2 == (at[1] + sy - cy) % 2 == 0 and abs(sx) + 2 * abs(sy) <= ASIDE):
-            if best and far >= best[0]:
-                break
-            dx, dy = at[0] + sx - cx, at[1] + sy - cy
-            left, top = min(0, dx), min(0, dy)
-            size = max(host.size[0], dx + one.size[0]) - left, max(host.size[1], dy + one.size[1]) - top
-            if size[0] > wide or size[1] > high or any((a + dx, b + dy) in busy for a, b in own):
+        busy = {(x + dx, y + dy) for x, y in drawn for dx in range(-2, 3) for dy in range(-2, 3)}
+        ends = [(part, n) for part in host.shape.parts for n, name in sheet.parts[part[0]].nets.items()
+                if name == net and len(sheet.parts[part[0]].symbol.pins) > 2 and not sheet.parts[part[0]].connector]
+        others = {supply_at(host, *end) for end in ends} - {at}
+        chip, capacitor, strange = body(part), body(one.shape.parts[0]), [body(p) for p, _ in ends if p[0] != part[0]]
+        for far, sx, sy in sorted((abs(sx) + 2 * abs(sy), sx, sy) for sx in range(-ASIDE, ASIDE + 1) for sy in range(-ASIDE // 2, ASIDE // 2 + 1)):
+            x, y = at[0] + sx, at[1] + sy
+            dx, dy = x - own[0], y - own[1]
+            near = min((abs(x - a) + 2 * abs(y - b) for a, b in others), default=math.inf)
+            if far > ASIDE or dx % 2 or dy % 2 or near <= far:  # a reader would take it for that chip's
                 continue
-            steps = max(abs(sx), abs(sy))
-            far += 12 * any((round(at[0] + sx * k / steps), round(at[1] + sy * k / steps)) in drawn for k in range(3, steps))
-            if best is None or far < best[0]:
-                best = far, dx, dy, left, top, size
-        if best:
-            _, dx, dy, left, top, size = best
+            if (max(host.size[0], dx + one.size[0]) - min(0, dx) > wide or max(host.size[1], dy + one.size[1]) - min(0, dy) > high
+                    or any((a + dx, b + dy) in busy for a, b in one.shape.solid | one.shape.print)):
+                continue
+            steps, seen = max(abs(sx), abs(sy)), shifted(capacitor, dx, dy)
+            hidden = any((round(at[0] + sx * k / steps), round(at[1] + sy * k / steps)) in drawn for k in range(3, steps))
+            found[sx, sy] = max(far, 2 * far + EVEN - near) + 12 * hidden + EVEN * any(gap_of(seen, one) <= gap_of(seen, chip) for one in strange)
+        return found
+
+    alike: dict = {}
+    for one in sorted((d for kind in kinds for d in kind if {ref for ref, *_ in d.shape.parts} <= set(sheet.serves)), key=lambda d: natural(d.shape.parts[0][0])):
+        there = seat(one)
+        if there:
+            looks = tuple((sheet.parts[ref].symbol.name, *turn) for ref, _, _, *turn in (there[2], *one.shape.parts))
+            alike.setdefault((looks, there[3]), []).append(one)
+    for key, ones in alike.items():
+        room = [found for found in map(places, ones) if found]
+        same = [place for place in room[0] if all(found.get(place, math.inf) <= min(found.values()) + EVEN for found in room)] if room else []
+        if same and before.get(key) not in same:
+            before[key] = min(same, key=lambda place: sum(found[place] for found in room))
+        for one in ones:
+            found = places(one)  # another one may stand there by now
+            if not found:
+                continue
+            place = min(found, key=found.get)
+            if found.get(before.get(key), math.inf) <= found[place] + EVEN:
+                place = before[key]
+            kind, i, _, _, at, own = seat(one)
+            host, dx, dy = kind[i], at[0] + place[0] - own[0], at[1] + place[1] - own[1]
+            left, top = min(0, dx), min(0, dy)
             kind[i] = host.moved(-left, -top)
             kind[i].add(one.moved(dx - left, dy - top))
-            kind[i].size = size
+            kind[i].size = max(host.size[0], dx + one.size[0]) - left, max(host.size[1], dy + one.size[1]) - top
             kinds = [[d for d in k if d is not one] for k in kinds]
     return [kind for kind in kinds if kind]
 
 
-def pack(sheet: Sheet, kinds: list, pairs: list, wide: int, high: int, corner: tuple) -> Drawing:
-    """The groups on the sheet, with the bypass capacitors at their chips unless that makes the whole too large for it."""
+def pack(sheet: Sheet, kinds: list, pairs: list, wide: int, high: int, corner: tuple, before: dict) -> Drawing:
+    """The groups on the sheet, with the bypass capacitors at their chips unless that makes the whole too large for it. ``before``: see
+    `at_their_chips`."""
     if sheet.serves:
-        whole = packed(sheet, at_their_chips(sheet, kinds, wide, high), pairs, wide, high, corner)
+        whole = packed(sheet, at_their_chips(sheet, kinds, wide, high, before), pairs, wide, high, corner)
         if whole.size[0] <= wide and whole.size[1] <= high:
             return whole
     return packed(sheet, kinds, pairs, wide, high, corner)
@@ -2367,10 +2449,17 @@ def gap_of(one: tuple, two: tuple) -> float:
     return math.hypot(max(0, one[0] - two[2], two[0] - one[2]), max(0, one[1] - two[3], two[1] - one[3]))
 
 
+def between(one: tuple, two: tuple) -> set:
+    """The nodes that lie between two boxes."""
+    (_, x0, x1, _), (_, y0, y1, _) = (sorted((one[i], one[i + 2], two[i], two[i + 2])) for i in (0, 1))
+    return nodes_in((x0, y0, x1, y1))
+
+
 def beside(sheet: Sheet, drawing: Drawing, wanted: list, wide: int, high: int, corner: tuple) -> list:
     """Free places on a finished sheet for words that say what some of its parts do: for each ``(refs, [(width, height)], heading)``, in
     nodes, the words in one line, in two ..., ``(which of these, upper left corner)`` or None. They stand clear of everything, nearer to
-    these parts than to any other, and above them if they can; of parts that do not all stand together the largest group counts."""
+    these parts than to any other, without a wire of others in between, and above them if they can; of parts that do not all stand
+    together the largest group counts."""
     shape, boxes, places = drawing.shape, {}, []
     for ref, x, y, rot, mirror in shape.parts:
         boxes[ref] = around([shifted(sheet.parts[ref].symbol.placed(rot, mirror)[1], x, y), *(t.box for t in shape.texts if t.owner == ref)])
@@ -2378,19 +2467,25 @@ def beside(sheet: Sheet, drawing: Drawing, wanted: list, wide: int, high: int, c
     busy |= {(x, y) for x in range(wide - corner[0], wide + 1) for y in range(high - corner[1], high + 1)}
     if drawing.foot:
         busy |= nodes_in((*drawing.foot, wide, drawing.foot[1] + 2))
+    flags = [({ref for ref, _ in sheet.pins_of[net]}, label_box(x, y, way, net, role == "port", sheet.leads.get(net, "")))
+             for net, role, x, y, way in shape.labels if role != "name"]
     for refs, sizes, heading in wanted:
-        near, limit, below, aside, pull = (OVER, OVER, 9, 9, 0.5) if heading else (NEAR, CLOSE, 2, 3, 1)
+        near, limit, below, aside, pull, centred = (OVER, OVER, 9, 9, 0.5, 0.25) if heading else (NEAR, CLOSE, 2, 3, 1, 0.1)
         others, groups = [box for ref, box in boxes.items() if ref not in refs], []
+        if heading:
+            others += [box for owners, box in flags if not owners & set(refs)]
         for box in (boxes[ref] for ref in refs):
             hit = [g for g in groups if any(gap_of(box, one) <= near for one in g)]
             groups = [g for g in groups if g not in hit] + [[box] + [one for g in hit for one in g]]
-        group, best = max(groups, key=lambda g: sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in g)), None
+        group, best = max(groups, key=lambda g: math.fsum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in g)), None
         x0, y0, x1, y1 = around(group)
+        own = {net for ref in refs for net in sheet.parts[ref].nets.values()}
+        foreign = {node for net, *line in drawing.wires if net not in own for node in run_of(*line)}
         for i, (w, h) in enumerate(sizes):
             for top in range(max(0, math.floor(y0 - limit - h)), math.floor(min(high - h, y1 + limit)) + 1):
                 for left in range(max(0, math.floor(x0 - limit - w)), math.floor(min(wide - w, x1 + limit)) + 1):
                     box = left, top, left + w, top + h
-                    price = 2 * i + 0.1 * abs(left + w / 2 - (x0 + x1) / 2) + (0 if box[3] <= y0 else below if top >= y1 else aside)
+                    price = 2 * i + centred * abs(left + w / 2 - (x0 + x1) / 2) + (0 if box[3] <= y0 else below if top >= y1 else aside)
                     if best and price >= best[0]:
                         continue
                     away = min(gap_of(box, one) for one in group)
@@ -2398,6 +2493,10 @@ def beside(sheet: Sheet, drawing: Drawing, wanted: list, wide: int, high: int, c
                     if away > limit or best and price >= best[0] or any(gap_of(box, one) < away + 1.5 for one in others) or nodes_in(box, 0.6) & busy:
                         continue
                     price += 2 * any(gap_of(box, t.box) < 0.7 for t in shape.texts)  # right below other letters
+                    next_to = min(group, key=lambda one: gap_of(box, one))
+                    if not heading:  # not off its corner, and with no wire of others in between
+                        price += 1.5 * ((box[0] >= next_to[2] or box[2] <= next_to[0]) and (box[1] >= next_to[3] or box[3] <= next_to[1]))
+                        price += 5 * bool(foreign & between(box, next_to))
                     if best is None or price < best[0]:
                         best = price, box, i
         places.append((best[2], *best[1][:2]) if best else None)

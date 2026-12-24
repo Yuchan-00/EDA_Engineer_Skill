@@ -364,9 +364,9 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         import ast
 
         def bound(module: str) -> set[str]:
-            """The names at the top of a module of the source, imported ones included."""
+            """The names at the top of a module of the source, imported ones included, and of a package its modules."""
             path = SRC.joinpath(*module.split("."))
-            names: set[str] = set()
+            names: set[str] = {file.stem for file in path.glob("*.py")}
             for node in ast.parse(read(path / "__init__.py" if path.is_dir() else path.with_suffix(".py"))).body:
                 if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
                     names.add(node.name)
@@ -432,7 +432,9 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
             "agents/pcb.py": ['"unrouted: DRC will report', 'f"not placed: ', 'f"not routed: ', "={answer!r} not understood (the only answer"],
             "tools/functional_intent.py": [": unassociated"],
             "tools/placement/fixed.py": ['raise CompileError(f"fixed part(s) {outside} lie outside {size} '],  # quoted in design-file.md, "The board"
-            "tools/placement/functional.py": ['f"constraint not met: ', 'f"UNVERIFIED: {ref} mating direction requires mechanical intent; '],
+            "tools/placement/functional.py": ['f"constraint not met: {ref} {distance:.3f} mm > {limit:g} mm "', 'f"UNVERIFIED: {ref} mating direction requires mechanical intent; ',
+                                              "import CompileError", "def association_limit(a) -> tuple[float, bool]:",  # measured with these two, in the words of the first
+                                              "def connection_distance(p: Placement, fp: FootprintDef, number: str, target: Placement, target_fp: FootprintDef,\n" + 24 * " " + "target_number: str) -> float:"],
             "tools/silkscreen/place.py": ['"silkscreen title not placed: ', '"silkscreen: pin label(s) skipped (never overlapped): " + "; ".join(f"{label}: {why}"', 'label = f"{comp.ref}.{number} {net}"'],
             "tools/spice/stage.py": ['CHECK_ID = "spice"', 'f"{CHECK_ID}.{'],
             "tools/kicad/cli.py": ['"errors": errors,', '"warnings": ', '"other_severity": ', '"kicad.erc"', '"kicad.drc"'],

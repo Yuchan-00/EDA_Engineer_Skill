@@ -38,13 +38,36 @@ SYMBOLS = {
     "Device:R": ([("1", PASSIVE, 0, 3.81, 270), ("2", PASSIVE, 0, -3.81, 90)], "(rectangle (start -1.016 -2.54) (end 1.016 2.54) STYLE)"),
     "Device:C": ([("1", PASSIVE, 0, 3.81, 270), ("2", PASSIVE, 0, -3.81, 90)], "(polyline (pts (xy -2.032 -0.762) (xy 2.032 -0.762)) STYLE) (polyline (pts (xy -2.032 0.762) (xy 2.032 0.762)) STYLE)"),
     "Device:LED": ([("1", PASSIVE, -3.81, 0, 0), ("2", PASSIVE, 3.81, 0, 180)], "(polyline (pts (xy -1.27 -1.27) (xy -1.27 1.27) (xy 1.27 0)) STYLE)"),
+    "Device:D_Schottky": ([("1", PASSIVE, -3.81, 0, 0, "K"), ("2", PASSIVE, 3.81, 0, 180, "A")], "(polyline (pts (xy -1.27 -1.27) (xy -1.27 1.27) (xy 1.27 0)) STYLE)"),
+    "Relay:SPST": ([("5", PASSIVE, -5.08, 7.62, 270), ("2", PASSIVE, -5.08, -7.62, 90), ("3", PASSIVE, 5.08, 7.62, 270), ("1", PASSIVE, 5.08, -7.62, 90)], "(rectangle (start -7.62 5.08) (end 7.62 -5.08) STYLE)"),
+    "Device:Battery_Cell": ([("1", PASSIVE, 0, 5.08, 270, "+"), ("2", PASSIVE, 0, -2.54, 90, "-")], "(rectangle (start -2.286 1.778) (end 2.286 1.524) STYLE)"),
+    "Relay:SPDT": ([("A1", PASSIVE, -5.08, 7.62, 270), ("A2", PASSIVE, -5.08, -7.62, 90), ("11", PASSIVE, 5.08, 7.62, 270), ("12", PASSIVE, 2.54, -7.62, 90), ("14", PASSIVE, 7.62, -7.62, 90)],
+                   "(rectangle (start -7.62 5.08) (end 10.16 -5.08) STYLE)"),
+    "Relay:G5V-1": ([("1", PASSIVE, 2.54, 7.62, 270), ("2", PASSIVE, -5.08, 7.62, 270), ("5", PASSIVE, 5.08, -7.62, 90), ("6", PASSIVE, 5.08, -7.62, 90), ("9", PASSIVE, -5.08, -7.62, 90),
+                     ("10", PASSIVE, 7.62, 7.62, 270)], "(rectangle (start -7.62 5.08) (end 10.16 -5.08) STYLE)"),
+    "Switch:SW_SPDT": ([("1", PASSIVE, 5.08, 2.54, 180), ("2", PASSIVE, -5.08, 0, 0), ("3", PASSIVE, 5.08, -2.54, 180)], "(rectangle (start -2.54 3.81) (end 2.54 -3.81) STYLE)"),
+    "Switch:SW_Slide_DPDT": ([("1", PASSIVE, -5.08, 5.08, 0, "A"), ("2", PASSIVE, -5.08, 0, 0, "B"), ("3", PASSIVE, -5.08, -5.08, 0, "C"), ("4", PASSIVE, 5.08, -5.08, 180, "A"),
+                              ("5", PASSIVE, 5.08, 0, 180, "B"), ("6", PASSIVE, 5.08, 5.08, 180, "C")], "(rectangle (start -2.54 6.35) (end 2.54 -6.35) STYLE)"),
+    "Diode:BAT54C": ([("1", PASSIVE, -7.62, 0, 0, ""), ("2", PASSIVE, 7.62, 0, 180, ""), ("3", PASSIVE, 0, -5.08, 90, "")], "(rectangle (start -5.08 1.27) (end 5.08 -2.54) STYLE)"),
+    "Device:D_Bridge_+-AA": ([("1", PASSIVE, 7.62, 0, 180, "+"), ("2", PASSIVE, -7.62, 0, 0, "-"), ("3", PASSIVE, 0, 7.62, 270, ""), ("4", PASSIVE, 0, -7.62, 90, "")],
+                             "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Device:Transformer_1P_1S": ([("1", PASSIVE, -10.16, 5.08, 0, "AA"), ("2", PASSIVE, -10.16, -5.08, 0, "AB"), ("3", PASSIVE, 10.16, -5.08, 180, "SA"), ("4", PASSIVE, 10.16, 5.08, 180, "SB")],
+                                 "(rectangle (start -7.62 7.62) (end 7.62 -7.62) STYLE)"),
     "Transistor_FET:Q_NMOS": ([("1", "input", -5.08, 0, 0), ("2", PASSIVE, 2.54, 5.08, 270), ("3", PASSIVE, 2.54, -5.08, 90)], "(circle (center 1.651 0) (radius 2.794) STYLE)"),
     "Regulator_Linear:REG": ([("1", "power_in", -7.62, 0, 0), ("2", "power_in", 0, -7.62, 90), ("3", "power_out", 7.62, 0, 180)], "(rectangle (start -5.08 -5.08) (end 5.08 1.905) STYLE)"),
     "Amplifier_Operational:OPAMP": ([("1", "input", -7.62, 2.54, 0), ("2", "input", -7.62, -2.54, 0), ("3", "output", 7.62, 0, 180), ("4", "power_in", -2.54, -7.62, 90),
                                      ("5", "power_in", -2.54, 7.62, 270)], "(polyline (pts (xy 5.08 0) (xy -5.08 5.08) (xy -5.08 -5.08) (xy 5.08 0)) STYLE)"),
     "Logic:GATE": ([("1", "input", -7.62, 0, 0), ("2", "input", 2.54, 7.62, 270), ("3", "output", 7.62, 0, 180), ("4", "power_in", -2.54, 7.62, 270), ("5", "power_in", -2.54, -7.62, 90)],
                    "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "MCU_Module:NANO": ([("30", "power_in", -7.62, 2.54, 0, "VIN"), ("27", "power_out", -7.62, 0, 0, "+5V"), ("17", "power_out", 7.62, 2.54, 180, "3V3"), ("4", "power_in", 0, -7.62, 90, "GND"), ("5", "bidirectional", 7.62, 0, 180, "D2")],
+                        "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "MCU_Module:FEATHER": ([("1", "power_in", -7.62, 2.54, 0, "USB"), ("2", "power_in", -7.62, 0, 0, "3V3"), ("3", "power_in", 0, -7.62, 90, "GND"), ("4", "bidirectional", 7.62, 0, 180, "D2")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Interface_USB:BRIDGE": ([("1", "power_in", -2.54, 7.62, 270, "VCC"), ("2", "power_out", 2.54, 7.62, 270, "V3"), ("3", "power_in", 0, -7.62, 90, "GND"), ("4", "bidirectional", -7.62, 0, 0, "UD+"), ("5", "output", 7.62, 0, 180, "TXD")],
+                             "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Connector:USB_B": ([("1", "power_out", 7.62, 2.54, 180, "VBUS"), ("2", "bidirectional", 7.62, 0, 180, "D+"), ("3", "power_out", 0, -7.62, 90, "GND")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Power_Management:SMART": ([("1", "power_in", 0, 7.62, 270, "Vbb"), ("2", "power_out", 7.62, 0, 180, "OUT"), ("3", "input", -7.62, 0, 0, "IN")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
     **{f"Connector_Generic:Conn_01x{n:02d}": ([(str(i + 1), PASSIVE, -5.08, -2.54 * i, 0) for i in range(n)], f"(rectangle (start -1.27 1.27) (end 1.27 {1.27 - 2.54 * n:.2f}) STYLE)") for n in (1, 2, 3, 5)},
+    "Connector_Generic:Conn_02x03_Top_Bottom": ([(str(i + 1), PASSIVE, (-5.08, 7.62)[i // 3], 2.54 - 2.54 * (i % 3), 180 * (i // 3)) for i in range(6)], "(rectangle (start -1.27 3.81) (end 3.81 -3.81) STYLE)"),
 }
 STYLE = "(stroke (width 0.254) (type default)) (fill (type none))"
 FONT = "(effects (font (size 1.27 1.27)))"
@@ -78,6 +101,10 @@ STEREO_BLOCKS = {"format": draw.FORMAT, "title": "Headphone amplifier", "blocks"
     {"id": "left", "title": "Left amplifier", "parts": ["C4", "R3", "U2", "R4", "C5", "R5"]},
     {"id": "right", "title": "Right amplifier", "parts": ["C6", "R6", "U3", "R7", "C7", "R8"]},
     {"id": "output", "title": "Output", "out": ["Headphones (J3)"], "parts": ["J3"]}]}
+VOLUME = {"J1": ("Connector_Generic:Conn_01x03", "PHONE", ["IN_L", "IN_R", "GND"]), "RV1": ("Connector_Generic:Conn_02x03_Top_Bottom", "10k", ["GND", "VOL_L", "IN_L", "GND", "VOL_R", "IN_R"]),
+          "R1": ("Device:R", "1k", ["VOL_L", "OUT_L"]), "C1": ("Device:C", "1n", ["OUT_L", "GND"]), "R2": ("Device:R", "1k", ["VOL_R", "OUT_R"]), "C2": ("Device:C", "1n", ["OUT_R", "GND"]),
+          "J2": ("Connector_Generic:Conn_01x03", "AMP", ["OUT_L", "OUT_R", "GND"])}
+DOUBLE = {"RV1": "Potentiometer_THT:Potentiometer_Alps_RK09L_Double_Vertical"}
 LAMP = {"J1": ("Connector_Generic:Conn_01x02", "5 V", ["+5V", "GND"]), "J2": ("Connector_Generic:Conn_01x02", "PWM", ["PWM", "GND"]),
         "R1": ("Device:R", "220", ["PWM", "GATE"]), "R2": ("Device:R", "10k", ["GATE", "GND"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "LOW", "GND"]),
         **{f"R{n + 2}": ("Device:R", "150", ["+5V", f"A{n}"]) for n in range(1, 10)}, **{f"D{n}": ("Device:LED", "RED", ["LOW", f"A{n}"]) for n in range(1, 10)}}
@@ -87,7 +114,7 @@ def symbol_text(name: str) -> str:
     """A library symbol, called as in a schematic file: with its library."""
     pins, look = SYMBOLS[name]
     own = name.split(":")[1]
-    drawn = " ".join(f'(pin {kind} line (at {x} {y} {angle}) (length 2.54) (name "P{number}" {FONT}) (number "{number}" {FONT}))' for number, kind, x, y, angle in pins)
+    drawn = " ".join(f'(pin {kind} line (at {x} {y} {angle}) (length 2.54) (name "{(*called, f"P{number}")[0]}" {FONT}) (number "{number}" {FONT}))' for number, kind, x, y, angle, *called in pins)
     return (f'(symbol "{name}" (exclude_from_sim no) (in_bom yes) (on_board yes) (property "Reference" "X" (at 0 0 0) {FONT}) (property "Value" "{own}" (at 0 0 0) {FONT}) '
             f'(symbol "{own}_0_1" {look.replace("STYLE", STYLE)}) (symbol "{own}_1_1" {drawn}) (embedded_fonts no))')
 
@@ -101,27 +128,39 @@ def power_library() -> str:
     return '(kicad_symbol_lib (version 20251024) (generator "test") (generator_version "10.0")\n' + "\n".join(parts) + "\n)\n"
 
 
+def device_library() -> str:
+    """The dual potentiometer of KiCad's library: one symbol of two units."""
+    units = []
+    for unit, numbers in enumerate((("1", "2", "3"), ("4", "5", "6")), 1):
+        ends = zip(numbers, ((0, -3.81, 90), (3.81, 0, 180), (0, 3.81, 270)))
+        units.append(f'(symbol "R_Potentiometer_Dual_Separate_{unit}_1" (rectangle (start -1.016 -2.54) (end 1.016 2.54) {STYLE}) '
+                     + " ".join(f'(pin passive line (at {x} {y} {angle}) (length 1.27) (name "{n}" {FONT}) (number "{n}" {FONT}))' for n, (x, y, angle) in ends) + ")")
+    return ('(kicad_symbol_lib (version 20251024) (generator "test") (generator_version "10.0")\n\t(symbol "R_Potentiometer_Dual_Separate" (exclude_from_sim no) (in_bom yes) (on_board yes) '
+            f'(property "Reference" "RV" (at 0 0 0) {FONT}) (property "Value" "R_Potentiometer_Dual_Separate" (at 0 0 0) {FONT}) ' + " ".join(units) + " (embedded_fonts no))\n)\n")
+
+
 def kind_of(net: str) -> str:
     return "ground" if net.startswith("GND") else "power" if net == "VIN" or net[0] in "+-" else "signal"
 
 
-def make_project(folder: Path, parts: dict, name: str = "demo", library: Path | None = None) -> Path:
+def make_project(folder: Path, parts: dict, name: str = "demo", library: Path | None = None, feet: dict | None = None) -> Path:
     """What draw_schematic.py reads of an ai-eda project: ir.json, a schematic of one sheet with a global label at every pin, and a board.
-    ``library``: the folder of KiCad's symbols, else a made-up one."""
+    ``library``: the folder of KiCad's symbols, else a made-up one; ``feet``: the footprints that matter."""
     project = folder / name
     project.mkdir()
     if library is None:
         library = folder / "symbols"
         library.mkdir(exist_ok=True)
         (library / "power.kicad_sym").write_text(power_library(), encoding="utf-8")
+        (library / "Device.kicad_sym").write_text(device_library(), encoding="utf-8")
     root, items, nets, footprints = "11111111-0000-4000-8000-000000000000", [], {}, []
     for i, (ref, (symbol, value, ends)) in enumerate(parts.items()):
         x, y, uid = 50.8 + i % 6 * 50.8, 50.8 + i // 6 * 50.8, f"22222222-0000-4000-8000-{i:012d}"
         items.append(f'(symbol (lib_id "{symbol}") (at {x} {y} 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "{uid}") '
                      f'(property "Reference" "{ref}" (at {x} {y} 0) {FONT}) (property "Value" "{value}" (at {x} {y} 0) {FONT}) '
-                     f'(property "Footprint" "Test:{ref}" (at {x} {y} 0) (hide yes) {FONT}) (property "Description" "what \\"{ref}\\" is for" (at {x} {y} 0) (hide yes) {FONT}) '
+                     f'(property "Footprint" "{(feet or {}).get(ref, f"Test:{ref}")}" (at {x} {y} 0) (hide yes) {FONT}) (property "Description" "what \\"{ref}\\" is for" (at {x} {y} 0) (hide yes) {FONT}) '
                      + " ".join(f'(pin "{n}" (uuid "{uid[:-1]}{n}"))' for n, *_ in SYMBOLS[symbol][0]) + f' (instances (project "{name}" (path "/{root}" (reference "{ref}") (unit 1)))))')
-        for (number, _, px, py, _), net in zip(SYMBOLS[symbol][0], ends):
+        for (number, _, px, py, *_), net in zip(SYMBOLS[symbol][0], ends):
             items.append(f'(global_label "{net}" (shape input) (at {x + px:.4f} {y - py:.4f} 0) {FONT} (uuid "33333333-0000-4000-8000-{len(items):012d}"))')
             nets.setdefault(net, []).append({"component_ref": ref, "pin_number": number})
         footprints.append(f'\t(footprint "Test:{ref}" (layer "F.Cu") (uuid "{uid}") (at {5 * i} 5) (property "Reference" "{ref}" (at 0 0 0) (layer "F.SilkS")) (path "/{uid}") '
@@ -188,7 +227,7 @@ class Netlist:
         tree = draw.parse(path.read_text(encoding="utf-8"))
         shapes = {}
         for symbol in draw.kids(draw.kid(tree, "lib_symbols"), "symbol"):
-            shapes[str(symbol[1])] = [(draw.word(pin, "number"), *(float(v) for v in draw.kid(pin, "at")[1:3]))
+            shapes[str(symbol[1])] = [(int(str(unit[1]).rsplit("_", 2)[1]), draw.word(pin, "number"), *(float(v) for v in draw.kid(pin, "at")[1:3]))
                                       for unit in draw.kids(symbol, "symbol") for pin in draw.kids(unit, "pin")]
         wires = [tuple(key(*p[1:]) for p in draw.kids(draw.kid(w, "pts"), "xy")) for w in draw.kids(tree, "wire")]
         joints = {key(*draw.kid(j, "at")[1:3]) for j in draw.kids(tree, "junction")}
@@ -200,7 +239,9 @@ class Netlist:
             x, y, turn = (float(v) for v in draw.kid(symbol, "at")[1:4])
             mirror, (a, b, c, d) = draw.word(symbol, "mirror"), TURNS[int(turn)]
             values = {str(p[1]): str(p[2]) for p in draw.kids(symbol, "property")}
-            for number, px, py in shapes[draw.word(symbol, "lib_id")]:
+            for unit, number, px, py in shapes[draw.word(symbol, "lib_id")]:
+                if unit not in (0, int(draw.word(symbol, "unit"))):
+                    continue
                 sx, sy = a * px + b * py, c * px + d * py
                 p = key(x + (-sx if mirror == "y" else sx), y + (-sy if mirror == "x" else sy))
                 points.add(p)
@@ -380,6 +421,14 @@ class Sheets(DrawTest):
                 blocks = [{"id": f"a{n}", "title": f"Lamp {n}", "parts": [f"R{n}", f"Q{n}", f"J{n}"]} for n in numbers] + [{"id": "in", "title": "Inputs", "parts": list(inputs)}]
                 self.assertEqual(shared({**lamps, **inputs}, {"format": draw.FORMAT, "title": "Lamps", "blocks": blocks}, small)[:len(sheets)], sheets)
 
+    def test_mounting_holes_are_named_apart_from_what_the_blocks_do(self) -> None:
+        hole = ("Connector_Generic:Conn_01x01", "M3", ["GND"])
+        parts = {"J1": ("Connector_Generic:Conn_01x02", "5 V", ["+5V", "GND"]), "H3": ("Device:R", "HEATER", ["+5V", "GND"]), "H1": hole, "H2": hole}  # H3 has two pins: a part
+        design = draw.read_design(make_project(self.tmp, parts))
+        blocks = [{"id": "supply", "title": "Supply", "in": ["Adapter (J1)"], "parts": ["J1"]}, {"id": "heat", "title": "Heater", "parts": ["H1", "H2", "H3"]}]
+        book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Heater", "blocks": blocks}), design), "en")
+        self.assertEqual([page.text for page in book.pages], ["Blocks: Supply (J1) · Heater (H3) · mounting holes (H1 H2)"])
+
     def test_blocks_that_do_not_fit_on_one_sheet_together_get_one_each(self) -> None:
         project = make_project(self.tmp, STEREO)
         real = lay.draw_sheets
@@ -404,6 +453,18 @@ class Sheets(DrawTest):
             made = draw.make(project, self.tmp / "asked", self.blocks(STEREO_BLOCKS, pages=[["supply"], ["input", "left", "right", "output"]]))
         self.assertEqual(made["problems"], ["input-left-right-output: 14 parts do not fit on an A4 sheet; divide the block"])
 
+    def test_a_part_that_would_stand_on_a_sheet_twice_is_told(self) -> None:  # KiCad's netlist takes the two for one
+        real = lay.draw_sheets
+
+        def double(jobs: list, run=map) -> list:
+            drawings = real(jobs, run)
+            drawings[-1].shape.parts.append(next(part for part in drawings[-1].shape.parts if part[0] == "R5"))
+            return drawings
+
+        with mock.patch.object(lay, "draw_sheets", double):
+            made = draw.make(make_project(self.tmp, STEREO), self.tmp / "out", self.blocks(STEREO_BLOCKS, pages=[["supply"], ["input", "left", "right", "output"]]))
+        self.assertEqual(made["problems"], ["input-left-right-output: R5 is drawn 2 times"])
+
     def test_the_same_files_every_time_also_on_several_cores(self) -> None:
         project, blocks = make_project(self.tmp, AMPLIFIER), self.blocks(AMPLIFIER_BLOCKS, pages="each")
         first, pool = draw.make(project, self.tmp / "a", blocks), draw.ProcessPoolExecutor
@@ -418,6 +479,29 @@ class Sheets(DrawTest):
         with mock.patch.object(draw, "ProcessPoolExecutor", side_effect=OSError("no processes here")), mock.patch.object(draw.os, "cpu_count", lambda: 2):
             third = draw.make(project, self.tmp / "c", blocks)
         self.assertEqual(first["main"].read_bytes(), third["main"].read_bytes())
+
+    def test_a_dual_potentiometer_is_drawn_as_the_two_it_is(self) -> None:
+        # ai-eda takes no symbol of two units: in the design it is a connector with six pins on the footprint of the potentiometer
+        project = make_project(self.tmp, VOLUME, feet=DOUBLE)
+        whole = [{"id": "input", "title": "Volume", "in": ["Phone (J1)"], "parts": ["J1", "RV1"]}, {"id": "filter", "title": "Filter", "out": ["Amplifier (J2)"], "parts": ["R1", "C1", "R2", "C2", "J2"]}]
+        apart = [{"id": "jack", "title": "Input", "parts": ["J1"]}, {"id": "left", "title": "Left", "parts": ["RV1A", "R1", "C1"]},
+                 {"id": "right", "title": "Right", "parts": ["RV1B", "R2", "C2"]}, {"id": "out", "title": "Output", "parts": ["J2"]}]
+        design = draw.read_design(project)
+        self.assertEqual({ref: [design.net_of[(ref, p.number)] for p in design.shapes[design.parts[ref].symbol].pins] for ref in ("RV1A", "RV1B")},
+                         {"RV1A": ["GND", "VOL_L", "IN_L"], "RV1B": ["GND", "VOL_R", "IN_R"]})
+        for name, blocks, captions in (("whole", whole, {"RV1": "both turn together"}), ("apart", apart, {"RV1B": "right channel"})):
+            file = self.blocks({"format": draw.FORMAT, "title": "Volume", "blocks": blocks, "captions": captions, "pages": "each"})
+            made = draw.make(project, self.tmp / name, file)
+            self.assertEqual((made["problems"], [n for n in made["notes"] if "RV1" in n]), ([], []))
+            self.assertSameCircuit(project, made["main"])
+            units = [(sheet, draw.word(symbol, "unit"), draw.word(symbol, "lib_id")) for sheet in Netlist(made["main"]).sheets[1:]
+                     for symbol in draw.kids(draw.parse((self.tmp / name / sheet).read_text(encoding="utf-8")), "symbol") if '"RV1"' in repr(symbol).replace("'", '"')]
+            self.assertEqual(units, [(sheet, unit, draw.DUAL) for sheet, unit in zip(("input", "input") if name == "whole" else ("left", "right"), "12") for sheet in [f"{sheet}.kicad_sch"]])
+            self.assertEqual(draw.equals(design, draw.read_plan(file, design)), () if name == "whole" else (("left", "right"),))  # by the places of the pins, not by their numbers
+        (self.tmp / "symbols" / "Device.kicad_sym").unlink()
+        self.assertIn("RV1", draw.read_design(project).parts)  # KiCad's own symbol is not there: it stays the one of the design
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIn("RV1", draw.read_design(make_project(Path(folder), VOLUME)).parts)  # a header with six pins is one
 
     @unittest.skipUnless(os.name == "posix", "how a program is killed on Windows is another matter")
     def test_when_the_program_is_killed_its_helpers_end_too(self) -> None:
@@ -477,7 +561,7 @@ class Sheets(DrawTest):
         strip = re.compile(r'\((?:net|path|sheetname|sheetfile) "[^"]*"\)')
         self.assertEqual(strip.sub("", new), strip.sub("", old))
         settings = json.loads((self.tmp / "out" / "demo.kicad_pro").read_text(encoding="utf-8"))
-        self.assertEqual(settings["net_settings"], {"classes": [{"name": "Default"}]})  # the rules of the checked board
+        self.assertEqual(settings["net_settings"], {"classes": [{"name": "Default", "wire_width": 6, "bus_width": 12}]})  # the rules of the checked board, and wires that can be seen
         self.assertEqual([name for _, name in settings["sheets"]], ["Root", "circuit"])
 
     def test_the_main_sheet_shows_what_goes_from_block_to_block(self) -> None:
@@ -517,20 +601,229 @@ class Sheets(DrawTest):
         logic = draw.parse((self.tmp / "out" / "logic.kicad_sch").read_text(encoding="utf-8"))  # what is only measured comes in at a label, which tells the sheet it comes from
         self.assertEqual([[p[2] for p in draw.kids(label, "property")] for label in draw.kids(logic, "global_label") if label[1] == "+BAT"], [["(2)"]])
 
+    def test_every_python_computes_the_same_widths(self) -> None:
+        self.assertEqual(lay.text_width("IN_LEFT", 1), 5.71)  # sum() gave 5.710000000000001 before Python 3.12, and such a bit can lead to another drawing
+
     def test_a_supply_is_followed_through_a_fuse_and_a_switch(self) -> None:
         plug = "Connector_Generic:Conn_01x02"
         parts = {"J1": (plug, "ADAPTER", ["VIN", "GND"]), "F1": ("Device:R", "1 A", ["VIN", "FUSED"]), "D1": ("Device:LED", "DIODE", ["+5V", "FUSED"]), "C1": ("Device:C", "10u", ["+5V", "GND"]),
                  "R1": ("Device:R", "10k", ["FUSED", "+3V"]), "R2": ("Device:R", "10k", ["+3V", "GND"]), "U1": ("Logic:GATE", "LOGIC", ["IN", "GND", "OUT", "+5V", "GND"]),
                  "J2": ("Connector_Generic:Conn_01x03", "SENSOR", ["IN", "+3V", "GND"]), "J3": (plug, "LAMP", ["OUT", "GND"])}
         blocks = [{"id": "supply", "title": "Supply", "in": ["Adapter (J1)"], "parts": ["J1", "F1", "D1", "C1"]}, {"id": "logic", "title": "Logic", "in": ["Sensor (J2)"], "out": ["Lamp (J3)"], "parts": ["R1", "R2", "U1", "J2", "J3"]}]
-        for middle, before, third in (("FUSED", "VIN", "J2"), ("+5F", "+5F", "R1")):  # the net between them a signal, as ai-eda takes most names, or a supply
+        for middle, before in (("FUSED", "VIN"), ("+5F", "+5F")):  # the net between them a signal, as ai-eda takes most names, or a supply
             with self.subTest(middle):
                 own = {ref: (symbol, value, [middle if net == "FUSED" else net for net in nets]) for ref, (symbol, value, nets) in parts.items()}
                 design = draw.read_design(make_project(self.tmp, own, name=f"by_{before[-3:].lower()}"))
                 plan = draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Lamp", "blocks": blocks, "pages": "each"}), design)
                 fed = draw.feeders(design, plan)
-                self.assertEqual((fed["VIN"], fed["+5V"], fed["+3V"][0]), (("J1", None), ("D1", before), third))  # from a signal, a resistor leads to no supply
+                self.assertEqual((fed["VIN"], fed["+5V"], fed["+3V"]), (("J1", None), ("D1", before), ("R1", before)))
                 self.assertEqual([(b.kind, b.source, b.targets) for b in draw.Book(design, plan, "en").bundles() if "+5V" in b.names], [("supply", "supply", ["logic"])])
+
+    def test_the_supply_before_a_fuse_feeds_the_regulator_behind_it(self) -> None:
+        plug = "Connector_Generic:Conn_01x02"
+        parts = {"J1": (plug, "ADAPTER", ["VIN", "GND"]), "F1": ("Device:R", "1 A", ["VIN", "FUSED"]), "U1": ("Regulator_Linear:REG", "REG", ["FUSED", "GND", "+5V"]), "J2": (plug, "5 V OUT", ["+5V", "GND"]),
+                 "D1": ("Device:D_Schottky", "PROTECTION", ["FUSED", "+5V"])}  # which leads back from its output
+        design = draw.read_design(make_project(self.tmp, parts))
+        blocks = [{"id": "supply", "title": "Supply", "in": ["Adapter (J1)"], "parts": ["J1"]}, {"id": "reg", "title": "Regulator", "out": ["5 V (J2)"], "parts": ["F1", "U1", "D1", "J2"]}]
+        plan = draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Regulator", "blocks": blocks}), design)
+        fed = draw.feeders(design, plan)
+        self.assertEqual((fed, draw.main_way(design, plan, fed)), ({"+5V": ("U1", "VIN"), "VIN": ("J1", None)}, {"VIN", "+5V"}))
+
+    def test_no_supply_is_followed_backwards_through_a_diode_or_from_the_coil_of_a_relay_to_its_contacts(self) -> None:
+        plug, diode, cap = "Connector_Generic:Conn_01x02", "Device:D_Schottky", "Device:C"
+        either = {"J1": (plug, "USB", ["+5V", "GND"]), "J2": (plug, "CELL", ["+BAT", "GND"]), "D1": (diode, "SS14", ["VSYS", "+5V"]), "D2": (diode, "SS14", ["VSYS", "+BAT"]), "C1": (cap, "10u", ["VSYS", "GND"]),
+                  "U1": ("Regulator_Linear:REG", "REG", ["VSYS", "GND", "+3V3"]), "C2": (cap, "10u", ["+3V3", "GND"])}
+        relay = {"J1": (plug, "12 V", ["+12V", "GND"]), "J2": (plug, "24 V", ["+24V", "GND"]), "F1": ("Device:R", "5 A", ["+24V", "FUSED"]), "K1": ("Relay:SPST", "RELAY", ["+12V", "COIL", "FUSED", "+LOAD"]),
+                 "D1": (diode, "1N4148", ["+12V", "COIL"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["IN", "COIL", "GND"]), "J3": (plug, "SWITCH", ["IN", "GND"]), "J4": (plug, "LOAD", ["+LOAD", "GND"])}
+        ends = {"J3": ["Switch (J3)"], "J4": ["Load (J4)"]}
+        for parts, words, expected in ((either, {}, {"+5V": ("J1", None), "+BAT": ("J2", None)}),
+                                       ({**either, "D2": ("Device:R", "0R", ["+BAT", "+VSYS"]), "D1": (diode, "SS14", ["+VSYS", "+5V"])}, {}, {"+5V": ("J1", None), "+BAT": ("J2", None), "+VSYS": ("D1", "+5V")}),
+                                       (relay, ends, {"+12V": ("J1", None), "+24V": ("J2", None), "+LOAD": ("K1", "+24V")})):
+            with self.subTest(sorted(expected)), tempfile.TemporaryDirectory() as folder:
+                design = draw.read_design(make_project(Path(folder), parts))
+                blocks = [{"id": "one", "title": "One", "in": ["First (J1)"], "parts": ["J1"]}, {"id": "two", "title": "Two", "in": ["Second (J2)"], "parts": ["J2"]},
+                          {"id": "rest", "title": "Rest", "in": words.get("J3", []), "out": words.get("J4", []), "parts": [ref for ref in parts if ref not in ("J1", "J2")]}]
+                plan = draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Two supplies", "blocks": blocks, "pages": "each"}), design)
+                fed = draw.feeders(design, plan)
+                self.assertEqual({net: fed.get(net) for net in expected}, expected)
+                self.assertEqual({(b.source, *b.targets) for b in draw.Book(design, plan, "en").bundles()}, {("one", "rest"), ("two", "rest")})
+
+    def test_a_supply_comes_from_the_socket_the_battery_or_the_converter_and_from_no_gate_other_throw_or_load(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        diode, coil, cap, fet, chip, reg = "Device:D_Schottky", "Device:R", "Device:C", "Transistor_FET:Q_NMOS", "Logic:GATE", "Regulator_Linear:REG"
+        cases = {
+            "a cell takes over when the socket gives nothing": (
+                {"J1": (five, "USB", ["+5V", "DP", "DM", "ID", "GND"]), "J2": (three, "CELL", ["+BAT", "NTC", "GND"]), "D1": (diode, "SS14", ["+SYS", "+5V"]), "Q1": (fet, "P-FET", ["+5V", "+BAT", "+SYS"]),
+                 "U1": (reg, "REG", ["+SYS", "GND", "+3V3"]), "U2": (chip, "CHIP", ["DP", "DM", "NTC", "+3V3", "GND"])}, "J1 J2", "",
+                {"+5V": ("J1", None), "+BAT": ("J2", None), "+SYS": ("Q1", "+BAT"), "+3V3": ("U1", "+SYS")}),
+            "one or the other by a switch": (
+                {"J1": (five, "HOST", ["+5V", "DP", "DM", "ID", "GND"]), "J2": (two, "CELL", ["+BAT", "GND"]), "SW1": ("Switch:SW_SPDT", "SELECT", ["+5V", "+SYS", "+BAT"]),
+                 "U1": (chip, "CHIP", ["DP", "DM", "ID", "+SYS", "GND"])}, "J1 J2", "", {"+5V": ("J1", None), "+BAT": ("J2", None), "+SYS": ("SW1", "+BAT")}),
+            "a relay that changes to the reserve": (
+                {"J1": (two, "MAINS", ["+12V", "GND"]), "J2": (five, "BMS", ["+BAT", "A", "B", "C", "GND"]), "J3": (three, "BMS BUS", ["A", "B", "C"]), "K1": ("Relay:SPDT", "RELAY", ["+12V", "GND", "+LOAD", "+BAT", "+12V"])},
+                "J1 J2 J3", "", {"+12V": ("J1", None), "+BAT": ("J2", None), "+LOAD": ("K1", "+12V")}),
+            "a switching regulator": (
+                {"J2": (two, "5 V OUT", ["+5V", "GND"]), "J1": (two, "12 V", ["VIN", "GND"]), "U1": (chip, "BUCK", ["+5V", "VIN", "SW", "VIN", "GND"]), "D1": (diode, "SS34", ["SW", "GND"]), "L1": (coil, "33u", ["SW", "+5V"]),
+                 "C1": (cap, "220u", ["+5V", "GND"])}, "J1", "J2", {"VIN": ("J1", None), "+5V": ("L1", "VIN")}),
+            "a transistor against reverse polarity behind a fuse": (
+                {"J2": (two, "LOAD", ["+12V", "GND"]), "J1": (two, "12 V", ["VIN", "GND"]), "F1": (coil, "2 A", ["VIN", "FUSED"]), "Q1": (fet, "P-FET", ["GATE", "FUSED", "+12V"]), "R1": (coil, "100k", ["GATE", "GND"])},
+                "J1", "J2", {"VIN": ("J1", None), "+12V": ("Q1", "VIN")}),
+            "a module that gets its supply where it could give one": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "A1": (reg, "MODULE", ["NC1", "GND", "+5V"]), "J2": (three, "SERVO", ["+5V", "PWM", "GND"]), "J3": (two, "PWM", ["PWM", "GND"])}, "J1 J3", "J2", {"+5V": ("J1", None)}),
+            "a battery that is no connector": (
+                {"J1": (five, "PROGRAMMER", ["+BAT", "A", "B", "C", "GND"]), "BT1": ("Device:Battery_Cell", "CR2032", ["+BAT", "GND"]), "U1": (chip, "CHIP", ["A", "B", "C", "+BAT", "GND"])},
+                "J1 BT1", "J1", {"+BAT": ("BT1", None)}),
+            "a load cell and a radio called BT": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "F1": (coil, "1 A", ["+5V", "+5F"]), "J2": (five, "LOAD CELL", ["+5F", "A", "B", "X", "GND"]), "BT1": (chip, "RADIO", ["A", "B", "OUT", "+5F", "GND"]), "J3": (two, "LAMP", ["OUT", "GND"])},
+                "J1 J2", "J3", {"+5V": ("J1", None), "+5F": ("F1", "+5V")}),
+            "nothing tells what makes it": (
+                {"J2": (two, "5 V OUT", ["+5V", "GND"]), "J1": (two, "12 V", ["VIN", "GND"]), "PS1": ("Relay:SPST", "MODULE", ["VIN", "GND", "+5V", "GND"])}, "J1", "J2", {"VIN": ("J1", None), "+5V": None}),
+        }
+        self.check_sources(cases, {"a cell takes over when the socket gives nothing": {"+5V"}, "one or the other by a switch": {"+5V"}, "a relay that changes to the reserve": {"+BAT"}, "nothing tells what makes it": {"+5V"}})
+
+    def test_a_supply_is_followed_through_what_leads_it_and_not_through_what_measures_or_changes_it(self) -> None:
+        one, two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (1, 2, 3, 5))
+        diode, coil, cap, chip, reg = "Device:D_Schottky", "Device:R", "Device:C", "Logic:GATE", "Regulator_Linear:REG"
+        buck = {"J1": (two, "12 V", ["VIN", "GND"]), "U1": (chip, "BUCK", ["FB", "VIN", "SW", "VIN", "GND"]), "L1": (coil, "33u", ["SW", "+5V"]), "D1": (diode, "SS34", ["SW", "GND"]), "R8": (coil, "10k", ["FB", "GND"])}
+        cases = {
+            "a board that is fed at its 5 V pin over a converter and a fuse": (
+                {**buck, "F1": (coil, "1 A", ["+5V", "+5F"]), "A1": (reg, "NANO", ["NC1", "GND", "+5F"])}, "J1", "", {"VIN": ("J1", None), "+5V": ("L1", "VIN"), "+5F": ("F1", "+5V")}),
+            "plugs that are called like a source and take the supply": (
+                {**buck, "J2": (five, "USB-UART ADAPTER", ["+5V", "A", "B", "NC1", "GND"]), "J3": (five, "CELLULAR MODEM", ["+5V", "A", "B", "NC2", "GND"]), "J4": (three, "BATTERY TEMP SENSOR", ["+5V", "T", "GND"]),
+                 "U2": (chip, "CHIP", ["A", "T", "B", "+5V", "GND"])}, "J1 J2 J3 J4", "", {"+5V": ("L1", "VIN")}),
+            "a switch on wires": (
+                {"J1": (two, "12 V", ["VIN", "GND"]), "J2": (two, "SWITCH", ["VIN", "+12V"]), "U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J3": (two, "LAMP", ["+5V", "GND"])},
+                "J1 J2", "J3", {"VIN": ("J1", None), "+12V": ("J2", "VIN"), "+5V": ("U1", "+12V")}),
+            "a battery on two pads": ({"J1": (one, "BATTERY +", ["+BAT"]), "J2": (one, "BATTERY -", ["GND"]), "SW1": ("Switch:SW_SPDT", "ON", ["+SYS", "+BAT", "NC1"]), "R1": (coil, "1k", ["+SYS", "GND"])},
+                                      "J1 J2", "", {"+BAT": ("J1", None), "+SYS": ("SW1", "+BAT")}),
+            "a fuse behind a plug with signals": (
+                {"J1": (five, "HOST", ["+5V", "A", "B", "NC1", "GND"]), "F1": (coil, "1 A", ["+5V", "+5F"]), "U1": (chip, "CHIP", ["A", "B", "NC2", "+5F", "GND"]), "J2": (two, "LAMP", ["+5F", "GND"])},
+                "J1", "J2", {"+5V": ("J1", None), "+5F": ("F1", "+5V")}),
+            "a diode that holds a measured voltage below a supply": (
+                {"J1": (two, "24 V", ["VIN", "GND"]), "R1": (coil, "100k", ["VIN", "SENSE"]), "R2": (coil, "10k", ["SENSE", "GND"]), "D1": (diode, "CLAMP", ["+3V3", "SENSE"]),
+                 "U1": (chip, "CHIP", ["SENSE", "A", "B", "+3V3", "GND"]), "J2": (five, "HOST", ["+3V3", "A", "B", "NC1", "GND"])}, "J1 J2", "", {"VIN": ("J1", None), "+3V3": ("J2", None)}),
+            "two diodes in one part, whose pins have no names": (
+                {"J1": (two, "9 V", ["+9V", "GND"]), "J2": (two, "RESERVE", ["+AUX", "GND"]), "D1": ("Diode:BAT54C", "BAT54C", ["+9V", "+AUX", "+SYS"]), "J3": (two, "LAMP", ["+SYS", "GND"])},
+                "J1", "J3", {"+9V": ("J1", None), "+AUX": ("J2", None), "+SYS": ("D1", "+9V")}),
+            "a relay with two pins on its common contact": (
+                {"J1": (two, "12 V", ["VIN", "GND"]), "K1": ("Relay:G5V-1", "RELAY", ["VIN", "VIN", "+OPEN", "+OPEN", "GND", "+REST"]), "J2": (two, "PUMP", ["+OPEN", "GND"]), "J3": (two, "RESERVE", ["+REST", "GND"])},
+                "J1", "J2", {"VIN": ("J1", None), "+OPEN": ("K1", "VIN"), "+REST": ("J3", None)}),
+            "a switch with two poles": (
+                {"J1": (two, "9 V", ["+9V", "GND"]), "J2": (two, "9 V", ["GND", "-9V"]), "SW1": ("Switch:SW_Slide_DPDT", "ON", ["+9V", "+SYS", "NC1", "-9V", "-SYS", "NC2"]), "R1": (coil, "1k", ["+SYS", "GND"]),
+                 "R2": (coil, "1k", ["-SYS", "GND"])}, "J1 J2", "", {"+SYS": ("SW1", "+9V"), "-SYS": ("SW1", "-9V")}),
+            "a cell with a sensor of its warmth that is charged as well": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (chip, "CHARGER", ["NTC", "+5V", "+BAT", "+5V", "GND"]), "J2": (three, "CELL", ["+BAT", "NTC", "GND"])}, "J1 J2", "J2", {"+5V": ("J1", None), "+BAT": ("J2", None)}),
+            "a rectifier": (
+                {"J1": (two, "12 V AC", ["+ACA", "+ACB"]), "D1": ("Device:D_Bridge_+-AA", "BRIDGE", ["+17V", "GND", "+ACA", "+ACB"]), "C1": (cap, "1000u", ["+17V", "GND"]), "U1": (reg, "REG", ["+17V", "GND", "+12V"])},
+                "J1", "", {"+17V": ("D1", "+ACA"), "+12V": ("U1", "+17V")}),
+            "a converter that makes a negative supply": (
+                {"J1": (two, "5 V", ["VIN", "GND"]), "U1": (chip, "CHIP", ["FB", "VIN", "SW", "VIN", "GND"]), "L1": (coil, "33u", ["SW", "GND"]), "D1": (diode, "SS34", ["SW", "-5V"]), "R8": (coil, "10k", ["FB", "GND"]),
+                 "J2": (two, "LOAD", ["GND", "-5V"])}, "J1", "J2", {"VIN": ("J1", None), "-5V": ("D1", "VIN")}),
+            "a converter with a capacitor between its coils": (
+                {"J1": (two, "5 V", ["VIN", "GND"]), "L1": (coil, "33u", ["VIN", "SW"]), "U1": (chip, "CHIP", ["FB", "VIN", "SW", "VIN", "GND"]), "C1": (cap, "10u", ["SW", "MID"]), "L2": (coil, "33u", ["MID", "GND"]),
+                 "D1": (diode, "SS34", ["+5V", "MID"]), "R8": (coil, "10k", ["FB", "+5V"]), "J2": (two, "LOAD", ["+5V", "GND"])}, "J1", "J2", {"VIN": ("J1", None), "+5V": ("D1", "VIN")}),
+            "a converter on a header": (
+                {"J1": (two, "CELL", ["+BAT", "GND"]), "U1": (three, "BOOST MODULE", ["+BAT", "GND", "+5V"]), "J2": (three, "SERVO", ["+5V", "PWM", "GND"]), "J3": (two, "PWM", ["PWM", "GND"])},
+                "J1 J3", "J2", {"+BAT": ("J1", None), "+5V": ("U1", "+BAT")}),
+        }
+        self.check_sources(cases, {"a diode that holds a measured voltage below a supply": {"+3V3"},
+                                   "two diodes in one part, whose pins have no names": {"+AUX"}, "a relay with two pins on its common contact": {"+REST"}})
+
+    def test_a_supply_has_an_arrow_only_from_the_block_that_feeds_it_for_certain(self) -> None:
+        one, two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (1, 2, 3, 5))
+        diode, res, reg, nano, board = "Device:D_Schottky", "Device:R", "Regulator_Linear:REG", "MCU_Module:NANO", "MCU_Module:FEATHER"
+        load = {"J9": (three, "LOAD", ["+5V", "PWM", "GND"]), "J8": (two, "PWM", ["PWM", "GND"])}
+        ends = "J9 J8 | PWM (J8) | Load (J9)"
+        cases = {  # name: (parts, {block: its parts | in | out}, {supply: the arrows as "from > to, to", or "from - to" without a head})
+            "a diode that protects a regulator": (
+                {"J1": (two, "12 V", ["VIN", "GND"]), "F1": (res, "1 A", ["VIN", "VF"]), "D2": (diode, "1N5822", ["+12V", "VF"]), "U1": (reg, "7805", ["+12V", "GND", "+5V"]), "D1": (diode, "1N4007", ["+12V", "+5V"]), **load},
+                {"input": "J1 F1 D2 | 12 V (J1)", "reg": "U1 D1", "load": ends}, {"+12V": "input > reg", "+5V": "reg > load"}),
+            "a board that a USB plug with signals feeds at its 5 V pin": (
+                {"J1": ("Connector:USB_B", "USB", ["+5V", "DP", "GND"]), "U1": ("Interface_USB:BRIDGE", "BRIDGE", ["+5V", "V3", "GND", "DP", "TX"]), "A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "TX"]),
+                 "J2": (three, "SENSOR", ["+3V3", "TX", "GND"])},
+                {"usb": "J1 | PC (J1) | PC (J1)", "bridge": "U1", "nano": "A1", "sensor": "J2 | Sensor (J2)"}, {"+5V": "usb > bridge, nano", "+3V3": "nano > sensor"}),
+            "a board whose outputs KiCad calls inputs": (
+                {"A1": (board, "FEATHER", ["+5V", "+3V3", "GND", "IO"]), "J2": (three, "SENSOR", ["+3V3", "IO", "GND"]), "J3": (two, "FAN", ["+5V", "GND"])},
+                {"board": "A1", "sensor": "J2 | Sensor (J2)", "fan": "J3 | | Fan (J3)"}, {"+5V": "board > fan", "+3V3": "board > sensor"}),
+            "a board on a bus cable that may feed it": (
+                {"A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "IO"]), "J1": (three, "BUS", ["+5V", "IO", "GND"])}, {"board": "A1", "bus": "J1 | Supply and bus (J1) | Supply and bus (J1)"}, {"+5V": "board - bus"}),
+            "a chip that is bridged for its low supply, behind the only plug that brings one": (
+                {"J1": (five, "MAIN BOARD", ["+3V3", "TX", "DP", "NC1", "GND"]), "U1": ("Interface_USB:BRIDGE", "BRIDGE", ["+3V3", "+3V3", "GND", "DP", "TX"])}, {"header": "J1 | Main board (J1) | Main board (J1)", "bridge": "U1"},
+                {"+3V3": "header > bridge"}),
+            "a charger without a pin for the battery": (
+                {"J1": (two, "18 V", ["VIN", "GND"]), "U1": (reg, "LM317", ["VIN", "GND", "VREG"]), "D1": (diode, "1N5822", ["+BAT", "VREG"]), "J2": (two, "12 V 7 Ah", ["+BAT", "GND"]), "J3": (two, "LAMP", ["+BAT", "GND"])},
+                {"input": "J1 | 18 V (J1)", "charger": "U1 D1", "battery": "J2 | Lead-acid battery (J2) | Lead-acid battery (J2)", "lamp": "J3 | | Lamp (J3)"}, {"+BAT": "charger > battery; battery > lamp"}),
+            "a charger on a header": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (three, "TP4056", ["+5V", "GND", "+BAT"]), "J2": (three, "CELL", ["+BAT", "NTC", "GND"]), "J3": (two, "NTC", ["NTC", "GND"])},
+                {"input": "J1 | 5 V (J1)", "charger": "U1", "cell": "J2 J3 | 18650 cell with NTC (J2)"}, {"+5V": "input > charger", "+BAT": "charger > cell"}),
+            "a battery behind a fuse that takes over": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "D1": (diode, "SS34", ["+SYS", "+12V"]), "J2": (two, "PACK", ["+BAT", "GND"]), "F1": (res, "5 A", ["+BAT", "+BATF"]), "Q1": ("Transistor_FET:Q_NMOS", "P-FET", ["+12V", "+BATF", "+SYS"]),
+                 "J3": (two, "RADIO", ["+SYS", "GND"])},
+                {"input": "J1 | 12 V (J1)", "battery": "J2 F1 | Battery pack (J2)", "path": "D1 Q1", "radio": "J3 | | Radio (J3)"}, {"+12V": "input > path", "+BATF": "battery > path", "+SYS": "path > radio"}),
+            "names that only sound like a source": (
+                {"J1": (three, "MAIN", ["+5V", "A", "GND"]), "J2": (three, "SD", ["+5V", "A", "GND"]), "J3": (three, "GAUGE", ["+5V", "A", "GND"]), "J4": (three, "SCANNER", ["+5V", "A", "GND"])},
+                {"main": "J1 | Arduino (J1) | Arduino (J1)", "card": "J2 | SD card adapter (J2)", "gauge": "J3 | Battery gauge (J3)", "scanner": "J4 | USB scanner (J4)"}, {"+5V": "card - main, gauge, scanner"}),
+            "two sources, each behind its diode": (
+                {"J1": (two, "12 V", ["VA", "GND"]), "D1": (diode, "SS34", ["+SYS", "VA"]), "J2": (two, "9 V", ["VB", "GND"]), "D2": (diode, "SS34", ["+SYS", "VB"]), "J3": (two, "LAMP", ["+SYS", "GND"])},
+                {"one": "J1 D1 | 12 V (J1)", "two": "J2 D2 | 9 V (J2)", "lamp": "J3 | | Lamp (J3)"}, {"+SYS": "one - two, lamp"}),
+            "a plug and another one behind a fuse": (
+                {"J1": (two, "USB", ["+5V_USB", "GND"]), "F1": (res, "1 A", ["+5V_USB", "+5V"]), "J2": (two, "5 V", ["+5V", "GND"]), "J3": (two, "LAMP", ["+5V", "GND"])},
+                {"usb": "J1 F1 | USB (J1)", "terminal": "J2 | 5 V (J2)", "lamp": "J3 | | Lamp (J3)"}, {"+5V": "terminal - usb, lamp"}),
+            "two regulators for one supply": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J2": (two, "9 V", ["+9V", "GND"]), "U2": (reg, "REG", ["+9V", "GND", "+5V"]), "J3": (two, "LAMP", ["+5V", "GND"])},
+                {"one": "J1 U1 | 12 V (J1)", "two": "J2 U2 | 9 V (J2)", "lamp": "J3 | | Lamp (J3)"}, {"+5V": "one - two, lamp"}),
+            "two regulators whose supplies the file calls signals": (
+                {"J1": (two, "12 V", ["IN_A", "GND"]), "U1": (reg, "REG", ["IN_A", "GND", "+5V"]), "J2": (two, "9 V", ["IN_B", "GND"]), "U2": (reg, "REG", ["IN_B", "GND", "+5V"]), "J3": (two, "LAMP", ["+5V", "GND"])},
+                {"one": "J1 U1 | 12 V (J1)", "two": "J2 U2 | 9 V (J2)", "lamp": "J3 | | Lamp (J3)"}, {"+5V": "one - two, lamp"}),
+            "a jumper that may be open": (
+                {"J1": (three, "CONTROL", ["+5V", "IN", "GND"]), "JP1": (res, "JD", ["+5V", "+5V_K"]), "J2": (two, "5 V", ["+5V_K", "GND"]), "J3": (two, "IN", ["IN", "GND"])},
+                {"control": "J1 J3 | Control (J1)", "supply": "J2 JP1 | 5 V (J2)"}, {"+5V": "control - supply"}),
+            "a rectifier of single diodes behind a transformer": (
+                {"J1": (two, "12 V AC", ["ACL", "ACN"]), "T1": ("Device:Transformer_1P_1S", "TRANSFORMER", ["ACL", "ACN", "SA", "SB"]), "D1": (diode, "1N4007", ["+17V", "SA"]), "D2": (diode, "1N4007", ["+17V", "SB"]),
+                 "D3": (diode, "1N4007", ["SA", "GND"]), "D4": (diode, "1N4007", ["SB", "GND"]), "U1": (reg, "REG", ["+17V", "GND", "+5V"]), "J2": (two, "LAMP", ["+5V", "GND"])},
+                {"mains": "J1 T1 | 230 V AC (J1)", "rectifier": "D1 D2 D3 D4", "reg": "U1", "lamp": "J2 | | Lamp (J2)"}, {"+17V": "rectifier > reg", "+5V": "reg > lamp"}),
+            "a switch in a chip behind a plug that only takes": (
+                {"J1": (two, "24 V", ["+24V", "GND"]), "Q1": ("Power_Management:SMART", "SMART", ["+24V", "+LOAD", "IN"]), "J2": (two, "IN", ["IN", "GND"]), "J3": (two, "PUMP", ["+LOAD", "GND"])},
+                {"rail": "J1 | | 24 V (J1)", "switch": "Q1 J2 | In (J2)", "pump": "J3 | | Pump (J3)"}, {"+24V": "rail - switch", "+LOAD": "switch > pump"}),
+            "two switches that feed each other": (
+                {"J1": (two, "24 V", ["+24V", "GND"]), "Q1": ("Power_Management:SMART", "SMART", ["+24V", "+LOAD", "IN"]), "Q2": ("Power_Management:SMART", "SMART", ["+LOAD", "+24V", "IN"]),
+                 "J2": (two, "IN", ["IN", "GND"]), "J3": (two, "PUMP", ["+LOAD", "GND"])},
+                {"input": "J1 | 24 V (J1)", "first": "Q1 J2 | In (J2)", "second": "Q2", "pump": "J3 | | Pump (J3)"}, {"+24V": "second - input, first", "+LOAD": "first - second, pump"}),
+        }
+        for i, (case, (parts, division, expected)) in enumerate(cases.items()):
+            with self.subTest(case):
+                parts = {ref: (symbol, value, [net or f"OPEN_{ref}{k}" for k, net in enumerate(nets)]) for ref, (symbol, value, nets) in parts.items()}
+                design = draw.read_design(make_project(self.tmp, parts, name=f"way{i}"))
+                blocks = [{"id": name, "title": name.title(), "parts": refs.split(), "in": [into] * (into != ""), "out": [out] * (out != "")}
+                          for name, text in division.items() for refs, into, out in ([part.strip() for part in f"{text} | | ".split("|")][:3],)]
+                book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Ways", "blocks": blocks, "pages": "each"}), design), "en")
+                arrows: dict = {}
+                for b in book.bundles():
+                    for net in b.names if b.kind == "supply" else ():
+                        arrows.setdefault(net, []).append(f"{b.source} {'>' if b.sure else '-'} {', '.join(b.targets)}")
+                self.assertEqual({net: "; ".join(arrows.get(net, [])) for net in expected}, expected)
+                notes = " ".join(note for note in book.doubts() if "do not tell" in note)
+                self.assertEqual({net for net in expected if re.search(rf"(?<!\w){re.escape(net)}(?!\w)", notes)}, {net for net, text in expected.items() if " - " in text})
+
+    def check_sources(self, cases: dict, guessed: dict) -> None:
+        """``cases``: {name: (parts, connectors in "in", in "out", {supply: (the part that feeds it, the supply before it)})}, every connector in
+        a block of its own; ``guessed``: the supplies without an arrow head, as a plug with signals may take a supply as well as bring it."""
+        for i, (case, (parts, into, out, expected)) in enumerate(cases.items()):
+            with self.subTest(case):
+                design = draw.read_design(make_project(self.tmp, parts, name=f"case{i}"))
+                ends = [ref for ref in parts if ref[0] in "JB"]
+                blocks = [{"id": ref.lower(), "title": ref, "in": [f"Plug ({ref})"] * (ref in into), "out": [f"Plug ({ref})"] * (ref in out.split()), "parts": [ref]} for ref in ends]
+                rest = {"id": "rest", "title": "Rest", "parts": [ref for ref in parts if ref not in ends]}
+                plan = draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Supplies", "blocks": [*blocks, rest], "pages": "each"}), design)
+                fed = draw.feeders(design, plan)
+                self.assertEqual({net: fed.get(net) for net in expected}, expected)
+                arrows = {net: (b.source, b.sure) for b in draw.Book(design, plan, "en").bundles() if b.kind == "supply" for net in b.names if net in expected}
+                self.assertEqual({net for net, (_, sure) in arrows.items() if not sure}, guessed.get(case, set()))  # these get no head, and a note
+                notes = [note for note in draw.Book(design, plan, "en").doubts() if "do not tell" in note]
+                self.assertEqual({net for net in expected for note in notes if net in note}, guessed.get(case, set()), notes)
+                for net, (start, sure) in arrows.items():
+                    maker = fed.get(net, ("", None))[0]
+                    self.assertTrue(not sure or start == (maker.lower() if maker in ends else "rest"), (net, start, maker))
 
     def test_the_pins_that_tell_a_charger_what_is_plugged_in_make_no_signal_of_a_supply(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x05", "USB-C", ["VIN", "CC1", "CC2", "SHIELD", "GND"]), "R1": ("Device:R", "5.1k", ["CC1", "GND"]), "R2": ("Device:R", "5.1k", ["CC2", "GND"]),
@@ -557,7 +850,7 @@ class Sheets(DrawTest):
         design = draw.read_design(make_project(self.tmp, parts))
         file = {"format": draw.FORMAT, "title": "Bus", "pages": "each", "blocks": [{"id": "one", "title": "One", "parts": ["J1", "R1"]}, {"id": "two", "title": "Two", "parts": ["J2", "R2", "R3"]}]}
         self.assertEqual(draw.Book(design, draw.read_plan(self.blocks(file), design), "en").doubts(), [
-            'main sheet: a line without an arrow head, because the connections do not tell where these come from (name the block in "from", two blocks when both send): BUS',
+            'main sheet: the connections do not tell where these come from, so a line has no arrow head, or a box may name the wrong source (name the block in "from", two blocks when both send): BUS',
             'main sheet: no block names these connectors in "in" or "out", so what is plugged in there is not shown: J1, J2'])
         told = {**file, "from": {"BUS": ["one", "two"]}, "blocks": [{**file["blocks"][0], "in": ["A (J1)"], "out": ["A (J1)"]}, {**file["blocks"][1], "out": ["B (J2)"]}]}
         self.assertEqual(draw.Book(design, draw.read_plan(self.blocks(told), design), "en").doubts(), [])
@@ -651,6 +944,33 @@ class Looks(DrawTest):
         places = [self.placed(self.tmp / "out" / f"filter{n}.kicad_sch")[0] for n in (1, 2)]
         self.assertEqual([places[0][r] for r in ("R1", "R2", "C1")], [places[1][r] for r in ("R3", "R4", "C2")])
 
+    def test_what_the_main_sheet_shows_between_blocks_has_its_name_also_where_they_share_a_sheet(self) -> None:
+        parts = {"J1": ("Connector_Generic:Conn_01x02", "SENSOR", ["IN", "GND"]), "R1": ("Device:R", "1k", ["IN", "MIDDLE"]), "C1": ("Device:C", "1n", ["MIDDLE", "GND"]), "R2": ("Device:R", "1k", ["MIDDLE", "SIGNAL"]),
+                 "C2": ("Device:C", "1n", ["SIGNAL", "GND"]), "U1": ("Logic:GATE", "LOGIC", ["SIGNAL", "GND", "OUT", "+5V", "GND"]), "J2": ("Connector_Generic:Conn_01x02", "OUT", ["OUT", "GND"])}
+        blocks = [{"id": "filter", "title": "Filter", "in": ["Sensor (J1)"], "parts": ["J1", "R1", "C1", "R2", "C2"]}, {"id": "logic", "title": "Logic", "out": ["Out (J2)"], "parts": ["U1", "J2"]}]
+        project = make_project(self.tmp, parts)
+        made = draw.make(project, self.tmp / "out", self.blocks({"format": draw.FORMAT, "title": "Filter", "blocks": blocks, "pages": "one"}))
+        self.assertSameCircuit(project, made["main"])
+        self.assertIn("SIGNAL", made["main"].read_text(encoding="utf-8"))
+        sheet = (self.tmp / "out" / "circuit.kicad_sch").read_text(encoding="utf-8")
+        self.assertIn('(label "SIGNAL"', sheet)
+        self.assertNotIn('(label "MIDDLE"', sheet)
+
+    def test_a_supply_that_others_only_measure_leaves_its_sheet_as_it_comes_in_there(self) -> None:
+        two, res, cap = "Connector_Generic:Conn_01x02", "Device:R", "Device:C"
+        parts = {"J1": (two, "PANEL", ["+PV", "GND"]), "C1": (cap, "10u", ["+PV", "GND"]), "U1": ("Regulator_Linear:REG", "REG", ["+PV", "GND", "+5V"]), "C2": (cap, "10u", ["+5V", "GND"]),
+                 "R1": (res, "100k", ["+PV", "LIGHT"]), "R2": (res, "10k", ["LIGHT", "GND"]), "C3": (cap, "1n", ["LIGHT", "GND"]), "U2": ("Logic:GATE", "LOGIC", ["LIGHT", "GND", "OUT", "+5V", "GND"]), "J2": (two, "OUT", ["OUT", "GND"])}
+        blocks = [{"id": "supply", "title": "Supply", "in": ["Panel (J1)"], "parts": ["J1", "C1", "U1", "C2"]}, {"id": "logic", "title": "Logic", "out": ["Out (J2)"], "parts": ["R1", "R2", "C3", "U2", "J2"]}]
+        file = {"format": draw.FORMAT, "title": "Light", "blocks": blocks, "pages": "each"}
+        project = make_project(self.tmp, parts)
+        design = draw.read_design(project)
+        book = draw.Book(design, draw.read_plan(self.blocks(file), design), "en")
+        self.assertEqual([(book.sheets[name].roles["+PV"], book.sheets[name].ways["+PV"], book.sheets[name].leads["+PV"]) for name in ("supply", "logic")], [("port", "out", "(3)"), ("port", "in", "(2)")])
+        self.assertEqual(book.rails["+PV"], "supply")  # on the main sheet it stays one
+        made = draw.make(project, self.tmp / "out", self.blocks(file))
+        self.assertEqual(made["problems"], [])
+        self.assertSameCircuit(project, made["main"])
+
     def test_ground_points_down_and_a_wired_supply_shows_its_name(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x02", "BATTERY", ["V_BAT", "GND"]), "R1": ("Device:R", "10", ["V_BAT", "+5V"]), "C1": ("Device:C", "1u", ["+5V", "GND"]), "C2": ("Device:C", "1u", ["+5V", "GND"]),
                  "J2": ("Connector_Generic:Conn_01x02", "IN", ["IN", "GND"]), "U1": ("Logic:GATE", "BUFFER", ["IN", "GND", "OUT", "+5V", "GND"]), "J3": ("Connector_Generic:Conn_01x02", "OUT", ["OUT", "GND"])}
@@ -690,6 +1010,32 @@ class Looks(DrawTest):
         (one, _), (two, _) = (self.placed(self.tmp / "out" / f"{name}.kicad_sch") for name in ("left", "right"))
         apart = {(round(two[b][0] - one[a][0], 2), round(two[b][1] - one[a][1], 2), one[a][2:] == two[b][2:]) for a, b in zip(left, right)}
         self.assertEqual((len(apart), {same for _, _, same in apart}), (1, {True}), (one, two))
+
+    def test_equal_blocks_follow_the_one_with_the_widest_names_and_else_the_one_that_it_does_not_fit(self) -> None:
+        parts = {ref: (symbol, value, [re.sub("_R$", "_RIGHT", net) for net in nets]) for ref, (symbol, value, nets) in STEREO.items()}
+        design, search = draw.read_design(make_project(self.tmp, parts)), lay.search
+        plan = draw.read_plan(self.blocks(STEREO_BLOCKS, pages="each"), design)
+        for refused, leads in (((), ["right"]), (("left",), ["right", "left"]), (("left", "right"), ["right", "left"])):
+            with self.subTest(refused=refused):
+                book, tried = draw.Book(design, plan, "en"), []
+
+                def some(groups: list, run: object) -> list:
+                    found = search(groups, run)
+                    for i, (sheet, _, starts) in enumerate(groups):
+                        name = "left" if "U2" in sheet.parts else "right"
+                        if any(seed is not None for seed, _ in starts):
+                            tried.extend([name] * (name not in tried))  # it looks for an arrangement of its own
+                        elif name in refused:
+                            found[i] = []  # that of the other has no room for its names
+                    return found
+
+                with mock.patch.object(lay, "TRIES", (2, 1, 1)), mock.patch.object(lay, "search", some), mock.patch.object(lay, "named", lambda *args: None):
+                    left, right = lay.draw_sheets([(book.sheets[page.id], *book.area(page)[1:], draw.CORNER) for page in book.pages if page.id in ("left", "right")])
+                self.assertEqual(tried, leads)
+                (one, two) = ([(x - at[0][1], y - at[0][2], *turn) for _, x, y, *turn in at] for at in (sorted(d.shape.parts, key=lambda p: lay.natural(p[0])) for d in (left, right)))
+                self.assertEqual((len(one), len(two)), (6, 6))
+                if len(refused) < 2:
+                    self.assertEqual(one, two)
 
     def test_an_amplifier_stands_as_in_a_textbook(self) -> None:
         project = make_project(self.tmp, AMPLIFIER)
@@ -732,6 +1078,16 @@ class Looks(DrawTest):
         ir["topology"]["pin_associations"] = [{end: {"component_ref": ref, "pin_number": pin} for end, (ref, pin) in zip(("terminal", "ic_pin"), pair)} for pair in pins]
         (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
         self.assertEqual(self.drawn(project, file), (False, {"C1": "U2", "C2": "U1"}))
+        real = lay.draw_sheets
+
+        def crowded(jobs: list, run=map) -> list:
+            drawings = real(jobs, run)
+            for (sheet, *_), drawing in zip(jobs, drawings):
+                drawing.size = (999, 999) if sheet.serves else drawing.size
+            return drawings
+
+        with mock.patch.object(lay, "draw_sheets", crowded):  # where the sheet has no room for that, they share a place
+            self.assertEqual(self.drawn(project, file), (True, None))
 
     def drawn(self, project: Path, file: Path) -> tuple:
         """Whether C1 and C2 of the test above stand side by side, and the chip beside which each of them stands."""
@@ -743,6 +1099,52 @@ class Looks(DrawTest):
         chips = {c: min(far, key=far.get) for c, far in near.items() if min(far.values()) < lay.ASIDE + 10}
         beside = at["C1"][1] == at["C2"][1] and abs(at["C1"][0] - at["C2"][0]) < 16
         return beside, None if beside else chips
+
+    def test_a_bypass_capacitor_stands_at_its_chip_also_where_a_wire_brings_the_supply(self) -> None:
+        plug, cap, res, gate = "Connector_Generic:Conn_01x02", "Device:C", "Device:R", "Logic:GATE"  # a small circuit on one sheet
+        parts = {"J1": (plug, "5 V", ["+5V", "GND"]), "C1": (cap, "10u", ["+5V", "GND"]), "J2": (plug, "IN", ["IN", "GND"]), "R1": (res, "10k", ["IN", "A"]), "C2": (cap, "1n", ["A", "GND"]),
+                 "R2": (res, "10k", ["+5V", "B"]), "R3": (res, "10k", ["B", "GND"]), "U1": (gate, "GATE", ["A", "B", "OUT", "+5V", "GND"]), "C3": (cap, "100n", ["+5V", "GND"]), "J3": (plug, "OUT", ["OUT", "GND"])}
+        project = make_project(self.tmp, parts)
+        ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+        ir["topology"]["pin_associations"] = [{"terminal": {"component_ref": ref, "pin_number": "1"}, "ic_pin": {"component_ref": "U1", "pin_number": "4"}} for ref in ("C1", "C3")]
+        (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+        blocks = [{"id": "supply", "title": "Supply", "in": ["Adapter (J1)"], "parts": ["J1", "C1"]},
+                  {"id": "logic", "title": "Logic", "in": ["In (J2)"], "out": ["Out (J3)"], "parts": ["J2", "R1", "C2", "R2", "R3", "U1", "C3", "J3"]}]
+        file, design = self.blocks({"format": draw.FORMAT, "title": "Logic", "blocks": blocks, "pages": "one"}), draw.read_design(project)
+        sheet, = draw.Book(design, draw.read_plan(file, design), "en").sheets.values()
+        self.assertEqual(sheet.roles["+5V"], "line")  # one chip only
+        made = draw.make(project, self.tmp / "out", file)
+        self.assertEqual(made["problems"], [])
+        self.assertSameCircuit(project, made["main"])
+        at, _ = self.placed(self.tmp / "out" / "circuit.kicad_sch")
+        far = {ref: abs(at[ref][0] - at["U1"][0]) + abs(at[ref][1] - at["U1"][1]) for ref in at}
+        self.assertLess(far["C3"], 24, at)
+        self.assertLess(far["C3"], far["C1"], at)  # which the file associates with that chip too, but gave to the block of the supply
+
+    def test_on_the_sheet_of_the_supply_too_every_bypass_capacitor_stands_at_its_own_of_several_chips(self) -> None:
+        plug, nets, numbers = "Connector_Generic:Conn_01x02", ("IN", "A", "B", "OUT"), (1, 2, 3)
+        parts = {"J1": (plug, "5 V", ["+5V", "GND"]), "J2": (plug, "IN", ["IN", "GND"]), "J3": (plug, "OUT", ["OUT", "GND"]),
+                 **{f"U{n}": ("Logic:GATE", "GATE", [nets[n - 1], nets[n - 1], nets[n], "+5V", "GND"]) for n in numbers}, **{f"C{n}": ("Device:C", "100n", ["+5V", "GND"]) for n in numbers}}
+        project = make_project(self.tmp, parts)
+        blocks = self.blocks({"format": draw.FORMAT, "title": "Chain", "pages": "one", "blocks": [
+            {"id": "supply", "title": "Supply", "in": ["Adapter (J1)"], "parts": ["J1"]},
+            {"id": "chain", "title": "Chain", "in": ["In (J2)"], "out": ["Out (J3)"], "parts": ["J2", "J3", *(f"{kind}{n}" for n in numbers for kind in "UC")]}]})
+        ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+        for whose, role in (((), "line"), ((2,), "supply"), ((1, 2, 3), "supply")):  # at a wire that several share nothing would tell whose is whose
+            ir["topology"]["pin_associations"] = [{"terminal": {"component_ref": f"C{n}", "pin_number": "1"}, "ic_pin": {"component_ref": f"U{chip}", "pin_number": "4"}} for n, chip in zip(numbers, whose)]
+            (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+            design = draw.read_design(project)
+            sheet, = draw.Book(design, draw.read_plan(blocks, design), "en").sheets.values()
+            self.assertEqual(sheet.roles["+5V"], role, whose)
+        made = draw.make(project, self.tmp / "out", blocks)
+        self.assertEqual(made["problems"], [])
+        self.assertSameCircuit(project, made["main"])
+        at, _ = self.placed(self.tmp / "out" / "circuit.kicad_sch")
+        pin = {ref: (x + end[0], y + end[1]) for ref, (x, y, rot, mirror) in at.items() if ref[0] in "UC"
+               for end, _ in [draw.read_symbol(symbol_text(parts[ref][0])).placed(rot, mirror)[0]["4" if ref[0] == "U" else "1"]]}
+        for n in numbers:
+            far = {m: abs(pin[f"C{n}"][0] - pin[f"U{m}"][0]) + 2 * abs(pin[f"C{n}"][1] - pin[f"U{m}"][1]) for m in numbers}
+            self.assertEqual(min(far, key=far.get), n, at)
 
     def test_whose_bypass_capacitor_it_is_when_the_design_file_does_not_say(self) -> None:
         plug, cap, gate = "Connector_Generic:Conn_01x02", "Device:C", "Logic:GATE"
@@ -758,6 +1160,10 @@ class Looks(DrawTest):
             for sheet in book.sheets.values():
                 found.update(sheet.serves)
             self.assertEqual(found, {"C2": ("U1", "4"), "C4": ("Q1", "2")}, pages)  # by the blocks, also where they share a sheet
+        for (chip, number), serves in ((("C4", "2"), {"C2": ("U1", "4"), "C4": ("Q1", "2")}),  # that is no chip, and C4 has its own place
+                                       (("U2", "4"), {"C4": ("Q1", "2")})):  # a chip of another block: then nobody guesses one here
+            design.ir["topology"]["pin_associations"] = [{"terminal": {"component_ref": "C2", "pin_number": "1"}, "ic_pin": {"component_ref": chip, "pin_number": number}}]
+            self.assertEqual(next(sheet.serves for sheet in draw.Book(design, book.plan, "en").sheets.values() if "U1" in sheet.parts), serves)
 
     def test_a_label_for_another_sheet_does_not_hide_a_joint(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x02", "SENSOR", ["IN", "GND"]), "R1": ("Device:R", "1k", ["IN", "SIGNAL"]), "C1": ("Device:C", "1n", ["SIGNAL", "GND"]),
@@ -818,6 +1224,17 @@ class Looks(DrawTest):
         self.assertEqual((at["Q1"][0], at["Q1"][2:]), (at["Q2"][0], at["Q2"][2:]), at)
         self.assertLess(at["Q1"][1], at["Q2"][1], at)
         self.assertEqual(({at[r][2] % 180 for r in ("R1", "R2")}, rails), ({90}, {"VIN": {0}, "GND": {0}}), (at, rails))
+
+    def test_what_keeps_a_transistor_off_stands_beside_it(self) -> None:
+        parts = {"J1": ("Connector_Generic:Conn_01x05", "PORT", ["VIN", "HIGH", "LOW", "PHASE", "GND"]), "R1": ("Device:R", "10", ["HIGH", "GATE"]), "R2": ("Device:R", "22k", ["PHASE", "GATE"]),
+                 "D1": ("Device:LED", "12V", ["PHASE", "GATE"]), "C1": ("Device:C", "1n", ["GATE", "PHASE"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "VIN", "PHASE"]),
+                 "Q2": ("Transistor_FET:Q_NMOS", "FET", ["LOW", "PHASE", "GND"])}
+        design = draw.read_design(make_project(self.tmp, parts))
+        sheet, = draw.Book(design, draw.own_plan(design), "en").sheets.values()
+        for ref, angle in (("R1", None), ("R2", 180), ("D1", 90), ("C1", None)):  # the gate above the source; a resistor before the gate may lie
+            (two,), _ = lay.reduce_two(sheet, [ref])
+            costs = sorted((shape.cost, shape.parts[0][3]) for shape in lay.two_shapes(sheet, two))
+            self.assertEqual(costs[0][1] == angle and costs[0][0] + 10 < costs[1][0], angle is not None, (ref, costs))
 
     def test_a_transistor_stands_with_the_end_towards_ground_below_also_where_the_load_is_at_a_connector(self) -> None:
         fet = "Transistor_FET:Q_NMOS"  # its pin 2 is at the top, its pin 3 at the bottom
@@ -1462,7 +1879,7 @@ class Parts(unittest.TestCase):
                 texts += [(net, name)] if name else []
             texts += [(net, lay.label_box(x, y, way, net, role != "tag")) for net, role, x, y, way in shape.labels]
             touching = [(a[0], b[0]) for i, a in enumerate(lines) for b in lines[i + 1:] if a[0] != b[0] and over(a[1], b[1])]
-            touching += [(a[0], b[0]) for i, a in enumerate(texts) for b in texts[i + 1:] if over(a[1], b[1])]
+            touching += [(a[0], b[0]) for i, a in enumerate(texts) for b in texts[i + 1:] if over(a[1], b[1], -0.01)]  # the frames of flags at neighbouring pins share a line
             touching += [(net, name) for net, line in lines for name, text in texts if over((line[0], line[1], line[2], line[3]), text, -0.05) and net != name]
             touching += [(name, "the chip") for name, text in texts if over(text, chip)]
             self.assertEqual(touching, [], seed)
@@ -1476,7 +1893,7 @@ class Parts(unittest.TestCase):
             sizes = [(rnd.randrange(10, 215, 2), rnd.randrange(20, 140, 2)), *((rnd.randrange(8, 80, 2), rnd.randrange(8, 60, 2)) for _ in range(rnd.randrange(3)))]
             kinds = [[lay.Drawing(box(*size, parts=[(f"U{i}", 0, 0, 0, "")]), [], [], size)] for i, size in enumerate(sizes)]
             pairs = [box(17, 6, flags=[(f"N{i}", 8, 0)]) for i in range(rnd.choice((0, 1, 2, 3, 13)))]  # thirteen need a second row
-            packed = lay.pack(mock.Mock(parts=[f"U{i}" for i in range(len(sizes))], roles={}, serves={}), kinds, pairs, wide, high, corner)
+            packed = lay.pack(mock.Mock(parts=[f"U{i}" for i in range(len(sizes))], roles={}, serves={}), kinds, pairs, wide, high, corner, {})
             if packed.size[0] > wide or packed.size[1] > high:
                 continue
             fits, two_rows = fits + 1, two_rows + (len(pairs) == 13)
@@ -1505,7 +1922,7 @@ class Parts(unittest.TestCase):
                 host.solid |= {(x + i, y + j) for i in range(8) for j in range(5)}
             chip, small = drawing(host), [drawing(lay.two_shapes(sheet, two)[0]) for two in twos]
             wide, high = rnd.choice(((210, 132), chip.size, (chip.size[0] + 10, chip.size[1] + 14)))
-            kinds = lay.at_their_chips(sheet, [[chip], small], wide, high)
+            kinds = lay.at_their_chips(sheet, [[chip], small], wide, high, {})
             self.assertEqual(sorted(ref for kind in kinds for d in kind for ref, *_ in d.shape.parts), ["C1", "C2", "C3", "U1"])
             whole = next(d for kind in kinds for d in kind if any(p[0] == "U1" for p in d.shape.parts))
             count = len(chip.shape.solid | chip.shape.print)
@@ -1523,6 +1940,95 @@ class Parts(unittest.TestCase):
             shifts = [[one[i] - next(rail for rail in shape.rails if rail[0] == "+5V")[2 + i] for i in (0, 1)] for one, shape in zip(rails, (chip.shape, own))]
             self.assertEqual([(a - b) % 2 for a, b in zip(*shifts)], [0, 0])  # the pins of both on one grid
         self.assertTrue(joined > 40 and alone > 15, (joined, alone))
+
+    def test_capacitors_stand_at_equal_chips_alike_and_never_nearer_to_another(self) -> None:
+        gate, cap, names = draw.read_symbol(symbol_text("Logic:GATE")), draw.read_symbol(symbol_text("Device:C")), ("1", "2", "3")
+        parts = {**{f"U{n}": lay.Part(f"U{n}", gate, dict(zip("12345", (f"A{n}", f"B{n}", f"Y{n}", "+5V", "GND"))), "GATE") for n in names},
+                 **{f"C{n}": lay.Part(f"C{n}", cap, {"1": "+5V", "2": "GND"}, "100n 50V") for n in names}}
+        sheet = lay.Sheet(parts, {"+5V": "supply", "GND": "ground", **{f"{end}{n}": "port" for end in "ABY" for n in names}}, serves={f"C{n}": (f"U{n}", "4") for n in names})
+        chips = {n: next(shape for shape in lay.part_shapes(sheet, f"U{n}") if shape.parts[0][3:] == (0, "")) for n in names}
+        twos = {two.refs()[0][1:]: lay.two_shapes(sheet, two)[0] for two in lay.reduce_two(sheet, [f"C{n}" for n in names])[0]}
+        rnd, alike, uneven, crowded = random.Random(5), 0, 0, 0
+
+        def drawing(shape: lay.Shape) -> lay.Drawing:
+            x0, y0, x1, y1 = shape.extent()
+            left, top = x0 // 2 * 2, y0 // 2 * 2
+            return lay.Drawing(shape.moved(-left, -top), [], [], (x1 - left + 1, y1 - top + 1))
+
+        for turn in range(90):
+            host, step = lay.Shape(), rnd.choice(((36, 0), (44, 0), (60, 0), (0, 26), (0, 36), (38, 10)))
+            around = [(rnd.randrange(-20, 20, 2), rnd.randrange(-16, 16, 2), 6, 4) for _ in range(rnd.choice((0, 2, 5)))]  # beside each of them ...
+            for i, n in enumerate(names):
+                host.add(chips[n].moved(i * step[0], i * step[1]))
+                for x, y, w, h in around + [(rnd.randrange(-50, 20, 2), rnd.randrange(-30, 10, 2), rnd.choice((6, 40, 90)), rnd.choice((4, 30, 60)))] * (i == 2):  # ... and beside the last only
+                    host.solid |= {(x + i * step[0] + a, y + i * step[1] + b) for a in range(w) for b in range(h)}
+            kinds = lay.at_their_chips(sheet, [[drawing(host)], [drawing(twos[n]) for n in names]], 210, 132, {})
+            whole = next(d for kind in kinds for d in kind if any(ref == "U1" for ref, *_ in d.shape.parts)).shape
+            ends = {ref: (x + end[0], y + end[1]) for ref, x, y, *way in whole.parts for end, _ in [parts[ref].symbol.placed(*way)[0]["4" if ref[0] == "U" else "1"]]}
+            rails = [(x, y) for net, _, x, y, _ in whole.rails if net == "+5V"]
+            at = {ref: min(rails, key=lambda p: abs(p[0] - end[0]) + abs(p[1] - end[1])) for ref, end in ends.items()}
+            off = {ref: {chip: (at[ref][0] - at[chip][0], at[ref][1] - at[chip][1]) for chip in at if chip[0] == "U"} for ref in at if ref[0] == "C"}
+            for ref, ways in off.items():
+                far = {chip: abs(x) + 2 * abs(y) for chip, (x, y) in ways.items()}
+                own = far.pop("U" + ref[1:])
+                self.assertLess(own, min(far.values()), (turn, ref, off))
+            crowded += len(off) < 3
+            if len(off) == 3:
+                own = {ways["U" + ref[1:]] for ref, ways in off.items()}
+                alike, uneven = alike + (len(own) == 1), uneven + (len(own) > 1)
+        self.assertTrue(alike > 60 and uneven < 12 and crowded > 5, (alike, uneven, crowded))  # uneven only for what stands beside the last one
+
+    def test_a_capacitor_keeps_nearer_to_the_body_of_its_chip_than_to_that_of_the_one_before(self) -> None:
+        body, cap = (0, 0, 14, 12), draw.read_symbol(symbol_text("Device:C"))  # the supply comes in over its left end, the chip before reaches almost there
+        pins = [lay.Pin("1", "input", -4, 6, (-1, 0)), lay.Pin("2", "output", 18, 6, (1, 0)), lay.Pin("4", "power_in", 2, 15, (0, 1)), lay.Pin("5", "power_in", 2, -3, (0, -1))]
+        gate = lay.Symbol("Logic:INV", pins, body, True, (body,))
+        parts = {**{f"U{n}": lay.Part(f"U{n}", gate, {"1": f"A{n}", "2": f"Y{n}", "4": "+5V", "5": "GND"}, "INV") for n in (1, 2)}, "C2": lay.Part("C2", cap, {"1": "+5V", "2": "GND"}, "100n")}
+        sheet = lay.Sheet(parts, {"+5V": "supply", "GND": "ground", **{f"{end}{n}": "port" for end in "AY" for n in (1, 2)}}, serves={"C2": ("U2", "4")})
+        two, = lay.reduce_two(sheet, ["C2"])[0]
+        for step in (28, 30, 32):
+            host = lay.Shape()
+            for i in (0, 1):
+                host.add(next(shape for shape in lay.part_shapes(sheet, f"U{i + 1}") if shape.parts[0][3:] == (0, "")).moved(40 + step * i, 40))
+            kinds = lay.at_their_chips(sheet, [[lay.Drawing(host, [], [], (110, 80))], [lay.Drawing(lay.two_shapes(sheet, two)[0].moved(10, 20), [], [], (30, 40))]], 210, 132, {})
+            at = {ref: lay.shifted(parts[ref].symbol.placed(rot, mirror)[1], x, y) for kind in kinds for d in kind for ref, x, y, rot, mirror in d.shape.parts}
+            off = {chip: max(at[chip][0] - at["C2"][2], at["C2"][0] - at[chip][2], 0) + max(at[chip][1] - at["C2"][3], 0) for chip in ("U1", "U2")}
+            self.assertEqual((sum(map(len, kinds)), off["U2"] < off["U1"]), (1, True), (step, at))
+
+    def test_the_title_of_a_block_stands_over_its_middle_and_not_beside_the_flag_of_another(self) -> None:
+        look, size = draw.read_symbol(symbol_text("Device:R")), (8.0, 2.4)
+        parts = {f"R{n}": lay.Part(f"R{n}", look, {"1": f"A{n}", "2": f"B{n}"}, "1k") for n in (1, 2, 3)}
+        sheet = lay.Sheet(parts, {**{f"{end}{n}": "wire" for end in "AB" for n in (1, 2)}, "A3": "port", "B3": "wire"}, leads={"A3": "(3)"})
+
+        def title(wires: list, flag: tuple | None = None) -> tuple:
+            shape = lay.Shape()
+            for ref, x in (("R1", 40), ("R2", 56), ("R3", 120)):  # the first two are the block
+                shape.add(next(s for s in lay.part_shapes(sheet, ref) if s.parts[0][3] == 0).moved(x, 60))
+            if flag:
+                shape.labels.append(("A3", "port", *flag, lay.RIGHT))
+                shape.solid |= lay.nodes_in(lay.label_box(*flag, lay.RIGHT, "A3", True, "(3)"))
+            (_, x, y), = lay.beside(sheet, lay.Drawing(shape, wires, [], (200, 120)), [(["R1", "R2"], [size], True)], 200, 120, draw.CORNER)
+            own = [lay.around([lay.shifted(look.placed(rot, mirror)[1], a, b), *(t.box for t in shape.texts if t.owner == ref)]) for ref, a, b, rot, mirror in shape.parts[:2]]
+            return (x, y, x + size[0], y + size[1]), own
+
+        box, own = title([("A1", 30, 55, 58, 55)])  # a wire over the block: the title stood at its right end
+        self.assertAlmostEqual(box[0] + size[0] / 2, (own[0][0] + own[1][2]) / 2, delta=2)
+        self.assertLess(box[3], 55)
+        flag = 38, 52
+        box, own = title([], flag)  # what is written there must not read as the name of a signal's flag
+        self.assertGreaterEqual(lay.gap_of(box, lay.label_box(*flag, lay.RIGHT, "A3", True, "(3)")), min(lay.gap_of(box, one) for one in own) + 1.5)
+
+    def test_words_stand_on_the_side_of_their_part_and_not_behind_a_wire_of_others(self) -> None:
+        look, size = draw.read_symbol(symbol_text("Device:R")), (9.0, 2.0)
+        sheet = lay.Sheet({"R1": lay.Part("R1", look, {"1": "A", "2": "B"}, "1k")}, {"A": "wire", "B": "wire", "OTHER": "wire"})
+        shape = next(s for s in lay.part_shapes(sheet, "R1") if s.parts[0][3] == 0).moved(60, 60)
+        x0, y0, x1, y1 = lay.around([lay.shifted(look.placed(0, "")[1], 60, 60), *(t.box for t in shape.texts)])
+        above, below = round(y0) - 1, round(y1) + 1
+        for wires, side in (([], "above"), ([("A", 40, above, 80, above)], "above"), ([("OTHER", 40, above, 80, above)], "below"),
+                            ([("OTHER", 40, above, 80, above), ("OTHER", 40, below, 80, below)], "beside")):
+            (_, x, y), = lay.beside(sheet, lay.Drawing(shape, wires, [], (200, 120)), [(["R1"], [size], False)], 200, 120, draw.CORNER)
+            there = "above" if y + size[1] <= y0 else "below" if y >= y1 else "beside"
+            self.assertEqual(there, side, (wires, x, y))
+            self.assertTrue(y < y1 and y + size[1] > y0 if side == "beside" else x < x1 and x + size[0] > x0, (wires, x, y))  # not off its corner
 
     def test_pins_of_different_length_are_not_joined_aslant(self) -> None:
         for net, role in (("GND", "ground"), ("+5V", "supply")):
@@ -1601,6 +2107,14 @@ class Parts(unittest.TestCase):
         ends = [tuple(line[i:i + 2]) for net, *line in wires if net == "A" for i in (0, 2)]
         self.assertTrue({(2, 5), (18, 5)} <= set(ends), wires)  # and it still leads from one end to the other
 
+    def test_joints_of_a_wire_keep_apart_from_each_other_and_from_the_pins(self) -> None:
+        trunk = [("A", "R1", 0, 10, lay.RIGHT), ("A", "R1", 24, 10, lay.LEFT), ("A", "R1", 10, 16, lay.UP)]
+        for x, joint in ((8, 12), (22, 24)):  # the shortest way would end right beside the joint at 10, or beside the pin at 24
+            shape = lay.Shape(solid={(x, 5)}, wires=[("A", 0, 10, 24, 10), ("A", 10, 10, 10, 16)], ends=[*trunk, ("A", "R2", x, 4, lay.RIGHT)])
+            wiring = lay.Wiring(shape, 28, 20)
+            wiring.run()
+            self.assertEqual(wiring.lines({(a, b): 1 for _, _, a, b, _ in trunk})[1], [(10, 10), (joint, 10)])
+
     def test_what_kicad_draws_twice_is_drawn_once(self) -> None:
         def text(word: str) -> str:
             return f'<text x="1" y="2"\nopacity="0">{word}</text>\n<g class="stroked-text"><desc>{word}</desc>\n<path d="M1 1\nL2 2\n" />\n</g>'
@@ -1661,12 +2175,14 @@ class Parts(unittest.TestCase):
         apart = {(kind, *points[0]) for kind, points in drawn.lines[2:] if not any(a[0] <= points[0][0] <= a[2] and a[1] <= points[0][1] <= a[3] for a in rects)}
         self.assertEqual(set(drawn.dots), apart)  # where an arrow leaves another one of the same signal
 
-    def test_the_name_of_an_arrow_stands_before_its_first_branch(self) -> None:
+    def test_two_branches_of_an_arrow_share_one_dot_behind_its_name_and_well_before_the_heads(self) -> None:
         blocks = [draw.Block(name, name, ["R1"], at=at) for name, at in (("source", (0, 1)), ("up", (1, 0)), ("middle", (1, 1)), ("down", (1, 2)))]
         drawn = dia.draw(blocks, [dia.Bundle("signal", "source", ["up", "middle", "down"], ["OK"])], (12, 23, 222, 120), False, draw.WORDS["en"], 0)
         (_, x, _, justify, _), = drawn.texts
-        self.assertEqual((len(drawn.dots), justify), (2, ""))
-        self.assertLess(x, min(x for _, x, _ in drawn.dots))
+        (_, dot, y), = drawn.dots
+        self.assertEqual(justify, "")
+        self.assertLess(x, dot)
+        self.assertEqual((len(drawn.heads), min(abs(dot - a) + abs(y - b) for _, a, b, _ in drawn.heads) >= 6), (3, True), drawn.heads)
 
     def test_a_main_sheet_with_many_blocks_and_connectors_keeps_its_texts_apart_and_inside(self) -> None:
         long, area = "reads the sensors and switches the pump; stops it when the tank is empty or the current is too high", (12, 20, 222, 128)
@@ -1732,6 +2248,43 @@ class WithKicad(unittest.TestCase):
                 sheets = made["pdf"].read_bytes().count(b"/Type /Page\n") or made["pdf"].read_bytes().count(b"/Type /Page ") or None
                 if pages and sheets:
                     self.assertEqual(sheets, pages)
+
+    def test_the_flags_of_signals_are_as_large_as_kicad_draws_them_and_their_page_numbers_keep_off(self) -> None:
+        two, res = "Connector_Generic:Conn_01x05", "Device:R"
+        parts = {"J1": (two, "PORT", ["IN", "BUS_DATA", "LINE", "GND", "GND"]), "R1": (res, "1k", ["IN", "SIGNAL"]), "R2": (res, "1k", ["BUS_DATA", "GND"]), "R3": (res, "1k", ["LINE", "GND"]),
+                 "C1": ("Device:C", "1n", ["SIGNAL", "GND"]), "U1": ("Logic:GATE", "LOGIC", ["SIGNAL", "GND", "OUT", "+5V", "GND"]), "J2": (two, "PORT", ["OUT", "BUS_DATA", "LINE", "+5V", "GND"])}
+        blocks = [{"id": "one", "title": "One", "in": ["In (J1)"], "parts": ["J1", "R1", "R2", "R3", "C1"]}, {"id": "two", "title": "Two", "out": ["Out (J2)"], "parts": ["U1", "J2"]}]
+        seen = set()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            project = make_project(folder, parts, library=kicad_symbols())
+            (project / "demo.kicad_pcb").unlink()
+            (folder / "blocks.json").write_text(json.dumps({"format": draw.FORMAT, "title": "Flags", "blocks": blocks, "pages": "each", "from": {"BUS_DATA": ["one", "two"]}}), encoding="utf-8")
+            made = draw.make(project, folder / "out", folder / "blocks.json")
+            self.assertEqual(made["problems"], [])
+            self.assertEqual(deliver.run([deliver.find_kicad_cli(), "sch", "export", "svg", "-o", str(folder / "svg"), str(made["main"])])[0], 0)
+            for name, page in (("one", "(3)"), ("two", "(2)")):
+                picture = (folder / "svg" / f"demo-{name}.svg").read_text(encoding="utf-8")
+                frames = []
+                for path in re.findall(r'<path [^>]*?d="(M[^"]+)"', picture):
+                    points = [(float(x), float(y)) for x, y in re.findall(r"(-?[\d.]+)[ ,](-?[\d.]+)", path)]
+                    if len(points) == 6:
+                        frames.append((min(x for x, _ in points), min(y for _, y in points), max(x for x, _ in points), max(y for _, y in points)))
+                numbers = [(float(x), float(y), float(long) * (-1 if anchor == "end" else 1)) for x, y, long, anchor in
+                           re.findall(rf'<text x="([\d.]+)" y="([\d.]+)"\s+textLength="([\d.]+)"[^>]*?text-anchor="(\w+)"[^>]*>{re.escape(page)}<', picture)]
+                for label in draw.kids(draw.parse((folder / "out" / f"{name}.kicad_sch").read_text(encoding="utf-8")), "global_label"):
+                    x, y, angle = (float(v) for v in draw.kid(label, "at")[1:4])
+                    way = -1 if angle == 180 else 1
+                    frame, = [f for f in frames if abs(f[0 if way > 0 else 2] - x) < 0.02 and abs((f[1] + f[3]) / 2 - y) < 0.02]
+                    end = frame[2 if way > 0 else 0]
+                    number, = [n for n in numbers if abs(n[1] - y) < 1.5 and 0 < (n[0] - end) * way < 3]
+                    self.assertAlmostEqual((number[0] - end) * way, 0.7, delta=0.12, msg=str(label[1]))
+                    box = [v * lay.CELL for v in lay.label_box(x / lay.CELL, y / lay.CELL, (way, 0), str(label[1]), True, page)]
+                    self.assertTrue(box[0] <= min(frame[0], number[0] + number[2]) + 0.1 and max(frame[2], number[0] + number[2]) <= box[2] + 0.1, (label[1], box, frame, number))
+                    self.assertTrue(box[1] <= frame[1] + 0.02 and frame[3] <= box[3] + 0.02, (label[1], box, frame))
+                    seen.add((draw.word(label, "shape"), way))
+        self.assertEqual({form for form, _ in seen}, set(draw.BEHIND))
+        self.assertEqual({way for _, way in seen}, {1, -1})
 
     def test_letters_are_as_wide_as_kicad_draws_them(self) -> None:
         texts, writer = ["NC_NC11", "TSR0.6-48120WI", "VIN-D13 (option)", "MMBT3904W @ 25 C", "10 k + 100 µF ±10 %", "'illicit', jaguar; fully quoted?"], draw.Writer("x", "")

@@ -375,6 +375,59 @@ class ReadingTest(unittest.TestCase):
         unprinted = "silkscreen: reference(s) on the fab layer (no free silk position): U1, C5"
         self.assertEqual(precheck.placement_notes(f"placed; {unprinted}; silkscreen: pin label(s) skipped (never overlapped): J1.1 IN: overlaps C1"), [unprinted])
 
+    def test_a_part_too_far_from_its_ic_is_named_also_where_the_file_fixes_the_places(self) -> None:
+        class Pin(SimpleNamespace):
+            def __str__(self) -> str:
+                return f"{self.component_ref}.{self.pin_number}"
+
+        class CompileError(Exception):
+            pass
+
+        def distance(at: SimpleNamespace, shape: SimpleNamespace, number: str, to: SimpleNamespace, to_shape: SimpleNamespace, to_number: str) -> float:
+            self.assertEqual((shape.lib_id, to_shape.lib_id, to_number), (at.component_ref, "U1", "5"))
+            if number == "3":
+                raise CompileError("unsupported geometry")
+            return abs(at.x_mm - to.x_mm)
+
+        def box(at: SimpleNamespace, shape: SimpleNamespace) -> SimpleNamespace:
+            (x, y), = shape.pads[0].at, *shape.pads[1:]  # of one pad each
+            return SimpleNamespace(x1=at.x_mm + x - 1, y1=at.y_mm + y - 1, x2=at.x_mm + x + 1, y2=at.y_mm + y + 1)
+
+        def footprint(named: str) -> SimpleNamespace:
+            return SimpleNamespace(lib_id=named, pads=[SimpleNamespace(number=number, at=at) for number, at in (("1", (0, 0)), ("3", (0, 0)), ("3", (4, 6)), ("5", (0, 0)))])
+
+        functional = SimpleNamespace(CompileError=CompileError, association_limit=lambda entry: (3.0 if "supply" in entry.role else 10.0, False), connection_distance=distance)
+        entries = [SimpleNamespace(terminal=Pin(component_ref=ref, pin_number=number), ic_pin=Pin(component_ref="U1", pin_number="5"), role=role)
+                   for ref, number, role in (("C1", "1", "supply decoupling"), ("C2", "1", "supply decoupling"), ("R1", "2", "input"), ("C3", "3", "supply decoupling"), ("C4", "1", "supply decoupling"))]
+        ir = SimpleNamespace(components=[SimpleNamespace(ref=ref, footprint=ref) for ref in ("U1", "C1", "C2", "R1", "C3", "C4")], topology=SimpleNamespace(pin_associations=entries),
+                             pcb=board(placements=[placed("U1", 20, 5), placed("C1", 17, 5), placed("C2", 9.911, 5), placed("R1", 9, 5), placed("C3", 1, 5)]))  # C4 is nowhere
+        missed = ["constraint not met: C2 10.089 mm > 3 mm (C2.1->U1.5)", "constraint not met: R1 11.000 mm > 10 mm (R1.2->U1.5)",
+                  "constraint not met: C3 13.601 mm > 3 mm (C3.3->U1.5, by the boxes around the pads)"]  # which ai-eda's own measure refuses
+        self.assertEqual(precheck.too_far(ir, footprint, functional, box), missed)
+        ir.topology = None
+        self.assertEqual(precheck.too_far(ir, None, functional, None), [])
+
+    def test_a_blocks_file_is_checked_before_the_simulation_as_the_drawing_will_read_it(self) -> None:
+        spec = importlib.util.spec_from_file_location("draw_schematic", SCRIPT.with_name("draw_schematic.py"))
+        draw = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {spec.name: draw}):  # where its dataclasses look themselves up
+            spec.loader.exec_module(draw)
+        parts = [part("J1", "IN"), part("RV1", "10k", pins=tuple((str(n), "~") for n in range(1, 7))), part("H1", "")]
+        for one, shape, only in zip(parts, (None, "Potentiometer_THT:Potentiometer_Alps_RK163_Dual_Horizontal", "MountingHole:MountingHole_3.2mm"), (False, False, True)):
+            one.board_only, one.footprint = only, shape and SimpleNamespace(**dict(zip(("library", "name"), shape.split(":"))))
+        circuit = precheck.to_divide(SimpleNamespace(components=parts, nets=[SimpleNamespace(name="IN_L")]), "volume", draw.halves_of)
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "blocks.json"
+            for named, read in ((["RV1A"], ["RV1A"]), (["RV1"], ["RV1A", "RV1B"])):
+                blocks = [{"id": "input", "title": "Input", "parts": ["J1"]}, {"id": "volume", "title": "Volume", "parts": named}]
+                file.write_text(json.dumps({"format": draw.FORMAT, "title": "Volume", "blocks": blocks, "meaning": {"IN_L": "left"}, "captions": {"J1": "from the phone"}}), encoding="utf-8")
+                if named == read:
+                    with self.assertRaisesRegex(ValueError, "in no block are RV1B"):
+                        draw.choose(circuit, None, Path(tmp))  # as the one that lies in the folder of the pictures
+                else:
+                    self.assertEqual(draw.choose(circuit, None, Path(tmp)), (file, []))
+                    self.assertEqual([block.parts for block in draw.read_plan(file, circuit).blocks], [["J1"], read])
+
     def test_the_side_a_connector_opens_to(self) -> None:
         plain = ((0, 0), (5, 0)), (-3, -6, 8, 5)
         for shape, side in (
@@ -617,10 +670,11 @@ class FindingsTest(unittest.TestCase):
     """What is printed about the outcomes, what of it counts as not passed, and the exit code: without ai-eda, so CI holds it too."""
 
     opens: dict = {}
+    far: list = []
 
     def look(self, ir: SimpleNamespace, **changed: SimpleNamespace) -> tuple:
         outcomes = {"PLACEMENT": outcome("NOT_VERIFIED", "placed"), "SPICE": outcome("PASS", "ran"), "ERC": outcome("PASS", "0"), "DRC": outcome("PASS", "0"), **changed}
-        found = precheck.readings(ir), precheck.simulated(ir, outcomes["SPICE"]), precheck.laid_out(ir, outcomes, place, self.opens)
+        found = precheck.readings(ir), precheck.simulated(ir, outcomes["SPICE"]), precheck.laid_out(ir, outcomes, place, self.opens, self.far)
         return [line for lines, _ in found for line in lines], [item for _, bad in found for item in bad]
 
     def test_a_file_that_passes(self) -> None:
@@ -685,6 +739,12 @@ class FindingsTest(unittest.TestCase):
         self.opens = {"J1": "J1 opens to the left edge", "J3": "J3 opens to the right edge"}
         lines, bad = self.look(design([], {}), PLACEMENT=outcome("NOT_VERIFIED", "; ".join(["placed", note.format("J1"), "C2: unassociated", note.format("J11"), note.format("XJ1")])))
         self.assertEqual((lines[1:6], bad), (["PLACEMENT C2: unassociated", f"PLACEMENT {note.format('J11')}", f"PLACEMENT {note.format('XJ1')}", "PLACEMENT J1 opens to the left edge", "PLACEMENT J3 opens to the right edge"], []))
+
+    def test_a_distance_that_the_tool_named_is_said_once(self) -> None:
+        missed = "constraint not met: C3 3.682 mm > 3 mm (FANOUT reservation, anchor extents or spacing; C3.2->U1.1)"
+        self.far = ["constraint not met: C3 3.682 mm > 3 mm (C3.2->U1.1)", "constraint not met: C33 3.682 mm > 3 mm (C33.2->U1.1)"]
+        lines, bad = self.look(design([], {}), PLACEMENT=outcome("NOT_VERIFIED", f"placed; {missed}"))
+        self.assertEqual((lines[1:3], bad), ([f"PLACEMENT {missed}", f"PLACEMENT {self.far[1]}"], []))  # to look at, as before: ERC and DRC do not depend on it
 
     def test_a_board_that_is_not_there_is_not_described(self) -> None:
         ir = design([], {})

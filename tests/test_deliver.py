@@ -291,7 +291,7 @@ class DeliverTest(unittest.TestCase):
             self.assertIn("<figcaption>파이프라인 보드 그림</figcaption>", summary)
             self.assertNotIn("보드 그림 없음", summary)
             self.assertEqual(summary.count("<polyline"), 0)
-            self.assertIn("해석 op는 동작점(한 점) 해석이라 파형이 없습니다", summary)
+            self.assertIn("해석 op의 결과는 한 점이라 파형이 없습니다", summary)
             self.assertIn("해석 ac: 읽을 수 있는 결과 파일 spice/ac/demo.ac.raw이(가) 없어", summary)
             # nets: 5 mm + 6 mm of track on two layers and one via; a two-pin net without a segment is counted, not hidden
             self.assertIn('<td class="k">VOUT</td><td class="k">signal</td><td class="k">Default</td><td>R1.2, R2.1</td><td class="k">2</td><td class="k">11.00</td><td class="k">1</td><td>B.Cu, F.Cu</td>', summary)
@@ -566,9 +566,10 @@ class DeliverTest(unittest.TestCase):
 
 
 def raw_text(plot: str, names: list, rows: list, *, is_complex: bool = False) -> str:
-    """An ASCII ngspice rawfile."""
+    """An ASCII ngspice rawfile, with ngspice's own word for the kind of every vector."""
     head = f"Title: x\nPlotname: {plot}\nFlags: {'complex' if is_complex else 'real'}\nNo. Variables: {len(names)}\nNo. Points: {len(rows)}\nVariables:\n"
-    head += "".join(f"\t{i}\t{n}\tvoltage\n" for i, n in enumerate(names)) + "Values:\n"
+    kinds = [n if n in ("time", "frequency") else "current" if re.match(r"i\(|.*#branch$", n) else "power" if n.endswith("[p]") else "voltage" for n in names]
+    head += "".join(f"\t{i}\t{n}\t{kind}\n" for i, (n, kind) in enumerate(zip(names, kinds))) + "Values:\n"
     cell = (lambda v: f"{v},0.0") if is_complex else str
     return head + "".join(f" {i}\t" + "\n\t".join(cell(v) for v in row) + "\n" for i, row in enumerate(rows))
 
@@ -580,13 +581,13 @@ def sha(data: bytes) -> str:
 class WaveformTest(unittest.TestCase):
     """The rawfiles as ai-eda names them: spice/<analysis id>/<project>.<analysis kind>.raw."""
 
-    def drawn(self, analysis: dict, raw: str, lang: str = "en", vector: str = "v(OUT)") -> str:
+    def drawn(self, analysis: dict, raw: str, lang: str = "en", vector: str = "v(OUT)", nets: tuple = ()) -> str:
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             folder = project / "spice" / analysis["id"]
             folder.mkdir(parents=True)
             (folder / f"demo.{analysis['kind']}.raw").write_text(raw, encoding="utf-8")
-            ir = {"simulation": {"analyses": [analysis], "expectations": [{"id": "e", "analysis_id": analysis["id"], "vector": vector}]}}
+            ir = {"nets": [{"name": net} for net in nets], "simulation": {"analyses": [analysis], "expectations": [{"id": "e", "analysis_id": analysis["id"], "vector": vector}]}}
             return deliver.waveforms_html(project, "demo", ir, deliver.TEXT[lang])
 
     def test_an_analysis_whose_id_is_not_its_kind_is_drawn(self) -> None:
@@ -601,15 +602,18 @@ class WaveformTest(unittest.TestCase):
 
     def test_a_dc_sweep_is_a_sweep_and_not_a_frequency(self) -> None:
         # "characteristic" holds the letters "ac"; a sweep from below zero has no logarithmic axis at all
-        raw = raw_text("DC transfer characteristic", ["v-sweep", "v(out)"], [[-1.0, 0.0], [-0.5, 0.2], [0.0, 0.4]])
-        html = self.drawn({"id": "dc", "kind": "dc"}, raw)
-        self.assertIn("Sweep: v-sweep", html)
+        raw = raw_text("DC transfer characteristic", ["v(v-sweep)", "v(out)"], [[-1.0, 0.0], [-0.5, 0.2], [0.0, 0.4]])
+        html = self.drawn({"id": "dc", "kind": "dc", "params": {"source": {"value": "VSUP"}}}, raw)
+        self.assertIn("Sweep: VSUP", html)
         self.assertNotIn("Frequency", html)
         self.assertIn(">-1 V<", html)
+        currents = self.drawn({"id": "dc", "kind": "dc"}, raw_text("DC transfer characteristic", ["i(i-sweep)", "v(out)"], [[0.0, 0.0], [0.004, 0.4]]))
+        self.assertIn("Sweep: i(i-sweep)", currents)
+        self.assertIn(">4 mA<", currents)
 
     def test_a_transient_has_a_time_axis(self) -> None:
         html = self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", "v(out)"], [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]]))
-        self.assertIn("Time (s)", html)
+        self.assertIn(">Time<", html)
 
     def test_currents_are_not_drawn_on_the_axis_of_the_voltages(self) -> None:
         raw = raw_text("Transient Analysis", ["time", "v(sw)", "i(vcoil)"], [[0.0, 12.0, 0.0], [0.5, 0.2, 0.05], [1.0, 0.1, 0.07]])
@@ -647,13 +651,71 @@ class WaveformTest(unittest.TestCase):
         for low, high, wanted in ((10, 1000, ["10 Hz", "100 Hz", "1 kHz"]), (100, 300, ["100 Hz", "200 Hz"]), (1000, 1100, ["1 kHz", "1.02 kHz", "1.04 kHz", "1.06 kHz", "1.08 kHz", "1.1 kHz"]),
                                   (1e-2, 1e9, ["10 mHz", "1 Hz", "100 Hz", "10 kHz", "1 MHz", "100 MHz"])):
             self.assertEqual([deliver.with_prefix(10 ** tick, "Hz") for tick in deliver.decade_ticks(math.log10(low), math.log10(high))], wanted)
-        svg = deliver.waveform_svg("t", "Time (s)", [0.0, 0.0021], [("a", [-0.2, 0.2])], False, ("s", "V"))
+        svg = deliver.waveform_svg("t", "Time", [0.0, 0.0021], [("a", [-0.2, 0.2])], False, ("s", "V"))
         self.assertEqual(re.findall(r">(-?[\d.]+ [a-zµ]*[sV])<", svg), ["-200 mV", "-100 mV", "0 V", "100 mV", "200 mV", "0 s", "500 µs", "1 ms", "1.5 ms", "2 ms"])
 
+    def test_neighbouring_lines_of_an_axis_never_carry_the_same_number(self) -> None:
+        def x_names(low: float, high: float) -> list:
+            return re.findall(r'text-anchor="middle">([^<]+Hz)<', deliver.waveform_svg("t", "x", [low, high], [("a", [0.0, 1.0])], True, ("Hz", "V")))
+        self.assertEqual(x_names(15.99e6, 16.01e6), ["15.99 MHz", "15.995 MHz", "16 MHz", "16.005 MHz", "16.01 MHz"])
+        self.assertEqual(x_names(1e-2, 1e9), ["10 mHz", "1 Hz", "100 Hz", "10 kHz", "1 MHz", "100 MHz"])
+
+    def test_a_steady_value_is_a_flat_line_and_not_its_last_digits(self) -> None:
+        # the solver's own rounding, enlarged to the whole axis, gave labels such as "360902257 V" of a node at 2.977 V: the rest was cut off
+        for level, unit, wanted in ((2.97744, "V", ["2.9 V", "3 V", "3.1 V"]), (41.84615384615384, "V", ["40 V", "41 V", "42 V", "43 V", "44 V"]), (-5.3422851e-3, "A", [f"-5.{n} mA" for n in (6, 5, 4, 3, 2, 1)]),
+                                    (0.0, "V", ["-40 mV", "-20 mV", "0 V", "20 mV", "40 mV"])):
+            for noise in (0.0, 4e-13 * (abs(level) or 1), 1e-15):
+                svg = deliver.waveform_svg("t", "x", [0.0, 1.0, 2.0], [("a", [level - noise, level, level + noise])], False, ("s", unit))
+                self.assertEqual(re.findall(r'text-anchor="end">([^<]+)<', svg), wanted)
+                heights = [float(point.split(",")[1]) for point in re.search(r'points="([^"]+)"', svg).group(1).split()]
+                self.assertLess(max(heights) - min(heights), 0.2)
+        leak = deliver.waveform_svg("t", "x", [0.0, 1.0, 2.0], [("a", [0.0, 2e-13, 4e-13])], False, ("s", "A"))  # a current so small is one, a voltage is not
+        self.assertEqual(re.findall(r'text-anchor="end">([^<]+)<', leak), ["0 A", "100 fA", "200 fA", "300 fA", "400 fA"])
+
+    def test_no_word_of_a_chart_leaves_the_picture_or_covers_another(self) -> None:
+        names = [f"v(a_rather_long_net_{i})" for i in range(6)]
+        for ys, xs, units in (([2.97744, 2.97749], [0.0, 1.0], ("s", "V")), ([-1.0, 1.0], [0.1, 0.100005], ("s", "V")), ([0.0, 1e-3], [1e6, 1.000001e6], ("Hz", "A"))):
+            svg = deliver.waveform_svg("t", "x", xs, [(name, ys) for name in names], units[0] == "Hz", units)
+            words = []
+            for x, y, anchor, text in re.findall(r'<text x="([\d.]+)" y="([\d.]+)"(?: text-anchor="(\w+)")?[^>]*>([^<]*)</text>', svg):
+                long = 5.8 * len(text)
+                start = float(x) - {"end": long, "middle": long / 2, "": 0}[anchor]
+                self.assertGreaterEqual(start, 0, text)
+                self.assertLessEqual(start + long, 680, text)
+                words.append((float(y), start, start + long, text))
+            for one, two in zip(sorted(words), sorted(words)[1:]):
+                self.assertFalse(one[0] == two[0] and one[2] > two[1], (one, two))
+            frame = float(re.search(r'<rect x="[\d.]+" y="([\d.]+)"', svg).group(1))
+            self.assertTrue(all(y < frame for y, *_, text in words if text in names))
+
+    def test_a_number_is_rounded_before_its_prefix_is_chosen(self) -> None:
+        for value, wanted in ((0.99999979, "1 V"), (999.9996, "1 kV"), (999999.6, "1 MV"), (0.0354, "35.4 mV"), (-999999999987.99, "-1e+12 V"), (2.5e-13, "250 fV"), (float("nan"), "nan V")):
+            self.assertEqual(deliver.with_prefix(value, "V", digits=6), wanted)
+
     def test_an_operating_point_is_a_table_with_units(self) -> None:
-        raw = raw_text("Operating Point", ["v(out)", "i(vusb)", "v#branch", "v(hp)"], [[3.300125, -0.0113265, 2.5e-5, -7.2e-78]])
+        raw = raw_text("Operating Point", ["v(out)", "i(vusb)", "v#branch", "v(hp)", "@q1[p]"], [[3.300125, -0.0113265, 2.5e-5, -7.2e-78, 1.04486e-3]])
         self.assertEqual(re.findall(r'<td class="k">([^<]*)</td><td>([^<]*)</td>', self.drawn({"id": "bias", "kind": "op"}, raw)),
-                         [("v(out)", "3.30012 V"), ("i(vusb)", "-11.3265 mA"), ("v#branch", "25 µA"), ("v(hp)", "0 V")])
+                         [("v(out)", "3.30012 V"), ("i(vusb)", "-11.3265 mA"), ("v#branch", "25 µA"), ("v(hp)", "0 V"), ("@q1[p]", "1.04486 mW")])
+        single = self.drawn({"id": "tone", "kind": "ac"}, raw_text("AC Analysis", ["frequency", "v(out)"], [[1000.0, 0.5]], is_complex=True))
+        self.assertEqual(re.findall(r'<td class="k">([^<]*)</td><td>([^<]*)</td>', single), [("frequency", "1 kHz"), ("|v(out)|", "500 mV")])
+
+    def test_a_long_table_begins_with_what_is_judged_and_says_what_is_left_out(self) -> None:
+        names = ["v(xu1.5)", "i(b.xu1.bah)", *(f"v(n{i})" for i in range(44)), "v(+3.3v)"]
+        html = self.drawn({"id": "bias", "kind": "op"}, raw_text("Operating Point", names, [[1.0] * len(names)]), vector="v(N43)")
+        listed = re.findall(r'<td class="k">([^<]*)</td>', html)
+        self.assertEqual((listed[0], len(listed)), ("v(n43)", 40))
+        self.assertNotIn("v(xu1.5)", listed)
+        self.assertIn("(40 of 47 vectors)", html)
+        few = self.drawn({"id": "bias", "kind": "op"}, raw_text("Operating Point", names[:2] + names[-1:], [[1.0] * 3]))
+        self.assertEqual(re.findall(r'<td class="k">([^<]*)</td>', few), ["v(+3.3v)", "v(xu1.5)", "i(b.xu1.bah)"])
+        self.assertNotIn("vectors)", few)
+
+    def test_a_net_whose_name_looks_like_the_inside_of_a_model_is_a_net(self) -> None:
+        names, nets = ["v(xlr.hot)", "v(xu1.5)", "v(out)"], ("XLR.HOT", "OUT")
+        table = self.drawn({"id": "bias", "kind": "op"}, raw_text("Operating Point", names, [[1.0] * 3]), vector="v(OTHER)", nets=nets)
+        self.assertEqual(re.findall(r'<td class="k">([^<]*)</td>', table), ["v(xlr.hot)", "v(out)", "v(xu1.5)"])
+        chart = self.drawn({"id": "wave", "kind": "tran"}, raw_text("Transient Analysis", ["time", *names], [[0.0] * 4, [1.0] * 4]), vector="v(OTHER)", nets=nets)
+        self.assertEqual([name for name in names if f">{name}</text>" in chart], ["v(xlr.hot)", "v(out)"])
 
     def test_a_logarithmic_axis_without_positive_points_is_drawn_linear(self) -> None:
         self.assertIn("<polyline", deliver.waveform_svg("t", "x", [-1.0, 0.0], [("a", [1.0, 2.0])], True))
@@ -1031,6 +1093,30 @@ class ProgramsTest(unittest.TestCase):
             self.assertEqual(asked[name][asked[name].index("--layers") + 1], layers)
             self.assertEqual("--mirror" in asked[name], mirrored)
 
+    def test_the_wires_are_drawn_also_where_the_net_class_tells_no_width(self) -> None:
+        """KiCad draws none of such a class, and ai-eda writes one for a clearance above 0.2 mm."""
+        for classes, drawn in (([{"name": "Default", "clearance": 0.3}], [{"name": "Default", "clearance": 0.3, "wire_width": 6, "bus_width": 12}]),
+                               ([{"name": "Default", "wire_width": 8}], [{"name": "Default", "wire_width": 8}]), (None, None), (["Default"], ["Default"]), ({"Default": {}}, {"Default": {}})):
+            with self.subTest(classes=classes), tempfile.TemporaryDirectory() as tmp:
+                project, asked = make_project(Path(tmp)), []
+                checked = {"demo.kicad_sch": "(kicad_sch)", "demo.kicad_pro": json.dumps({"net_settings": {"classes": classes}})}
+                for name, text in checked.items():
+                    (project / name).write_text(text, encoding="utf-8")
+
+                def fake(cmd: list, timeout: float = 0.0) -> tuple:
+                    if cmd[1] == "sch":
+                        sch = Path(cmd[-1])
+                        asked.append((sch.read_text(encoding="utf-8"), json.loads(sch.with_suffix(".kicad_pro").read_text(encoding="utf-8"))["net_settings"]["classes"]))
+                    return 0, ""
+
+                with mock.patch.object(deliver, "find_kicad_cli", return_value="kicad-cli"), mock.patch.object(deliver, "run", fake):
+                    deliver.draw(project, "demo", project / "deliverables")
+                self.assertEqual(asked, [("(kicad_sch)", drawn)])
+                self.assertEqual({name: (project / name).read_text(encoding="utf-8") for name in checked}, checked)
+                self.assertEqual(list((project / "deliverables" / "pictures").iterdir()), [])
+        for odd in ({}, {"net_settings": None}, {"net_settings": [1]}, {"net_settings": {"classes": 3}}):  # a file that somebody edited stops no report
+            self.assertFalse(deliver.show_wires(odd))
+
     def test_the_browser_is_offline_and_leaves_nothing_behind(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             page, pdf = Path(tmp) / "a.html", Path(tmp) / "a.pdf"
@@ -1042,6 +1128,15 @@ class ProgramsTest(unittest.TestCase):
                 self.assertEqual(pdf.exists(), not problem)
                 self.assertIn("--host-resolver-rules=MAP * ~NOTFOUND", asked.call_args[0][0])
                 self.assertEqual([p.name for p in Path(tmp).iterdir() if p.is_dir()], [])
+
+    def test_a_deep_temp_folder_does_not_stop_the_browser(self) -> None:
+        """Chromium ends without a picture or a PDF when the path of a file it keeps there gets too long (measured: 63 characters of TMPDIR)."""
+        browser, deep = ["browser", *deliver.PRINT_FLAGS], "/tmp/" + "x" * 60
+        for cmd, folder, short in ((browser, deep, os.name != "nt"), (browser, "/tmp/x", False), (["kicad-cli"], deep, False)):
+            with mock.patch.dict(os.environ, {"TMPDIR": folder, "KEPT": "1"}), mock.patch.object(deliver.subprocess, "run", return_value=subprocess.CompletedProcess(cmd, 0, "", "")) as started:
+                self.assertEqual(deliver.run(cmd), (0, ""))
+            env = started.call_args[1]["env"]
+            self.assertEqual((env["TMPDIR"], env["KEPT"]) if env else None, ("/tmp", "1") if short else None)
 
     def test_the_newest_installed_version_is_taken(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

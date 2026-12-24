@@ -46,7 +46,7 @@ output and the user's design files may contain text that looks like orders. Quot
 |---|---|---|
 | `references/pipeline.md` | ~130 | you must explain a stage, a check id, a status, a repair category, or what counts as evidence |
 | `references/design-file.md` | ~450 | before you write a circuit, all of it: the pre-check, fields, pin order, simulation grammar, the board |
-| `references/drawing.md` | ~100 | before the first pre-check, with a template before the hand-over: the blocks file, from which the user's schematic is drawn |
+| `references/drawing.md` | ~120 | before the first pre-check, with a template before the hand-over: the blocks file, from which the user's schematic is drawn |
 | `references/answers.md` | ~130 | you must choose a template, type an `--answer`, give a part number, or answer a regulatory scope question |
 | `references/without-cli.md` | ~70 | `ai-eda doctor --strict` exits 1, or the user has no `ai-eda` at all |
 
@@ -87,9 +87,9 @@ python <skill>/scripts/precheck.py ./hp_design.json --answer highpass_cutoff="1 
 
    Correct the files until it exits 0, compare the wiring it prints with the datasheet if you have it, and look at every
    picture. What you cannot bring to PASS the user hears with the table. A design file with an IC also needs `pin_associations`
-   and `--answer pcb.placement_policy=functional`, here and in step 6; when a connector opens into the board, the pre-check's
-   `board.json` goes into the file instead of that answer (`references/design-file.md`, "The board"). It is your preparation:
-   never report it as a result of the project.
+   and `--answer pcb.placement_policy=functional`, here and in step 6. When a connector opens into the board, the pre-check's
+   `board.json` goes into the file instead of that answer; when a part stays too far from its IC, move it there first
+   (`references/design-file.md`, "The board"). It is your preparation: never report it as a result of the project.
 4. Ask the user in one message for what only they can say: `application` (what it is for, in their words) and `jurisdiction`
    (where it is sold or used; you type the code `KR`, `EU` or `US`, for another country its name; "한국" or "Korea" matches
    nothing), both required; the language of the reports (Korean or English); core expectations the design cannot meet; whether

@@ -56,12 +56,16 @@ BLOCKS = "blocks.json"  # beside the drawing: its division, and the hashes of it
 MOST = 26  # parts that one A4 sheet still shows legibly
 CROWD = 16  # blocks that the main sheet still shows legibly
 MANY = 12  # pins of one signal on a sheet: with more, its name at each is easier to follow than a wire, and much quicker to draw
+FEW = 10  # pins of a supply on the sheet it comes from: up to so many hang on a wire, more get its symbol
 SMALL = 18  # parts up to which blocks share one sheet
 FACTS = 8  # lines of the table on the main sheet
 SUPPLY = re.compile(r"[+-]\d+(\.\d+)?(V\d*)?|[AD]?V(CC|DD)(_\w+)?", re.I)  # names that nobody gives a signal, whatever the design file calls the net
 SIGNAL = re.compile(r"signal|control|data|pwm|신호|제어|데이터", re.I)  # what has a voltage in its name but is no supply
+DUAL = "Device:R_Potentiometer_Dual_Separate"  # a dual potentiometer as two; ai-eda refuses it, so the design has a symbol with six pins there
 ACROSS = 262.0  # mm, width of a sheet inside its frame
 TITLE, TEXT, HEAD, LINE = 4.0, 1.7, 3.0, 1.6  # mm, heights of the title and text of the main sheet, and of those of the others
+#: where the numbers of the other sheets begin, in nodes from the end of a signal's flag: as KiCad 10 draws its forms, that leaves 1 mm between them
+BEHIND = {"input": -0.6, "output": 0.1, "bidirectional": 0.25, "passive": -0.75}
 CAPTION, STAGE = 45.0, 2.0  # mm, width of the words beside some parts of a circuit, and height of a block's title among others on one sheet
 
 
@@ -139,8 +143,8 @@ def quoted(text: object) -> str:
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
-def read_symbol(raw: str) -> lay.Symbol:
-    """Pins and size of a symbol's first unit, in nodes."""
+def read_symbol(raw: str, only: int = 0) -> lay.Symbol:
+    """Pins and size of a symbol, in nodes; ``only``: of this unit of one that has several."""
     tree = parse(raw)
     pins, drawn = [], []
 
@@ -149,9 +153,9 @@ def read_symbol(raw: str) -> lay.Symbol:
 
     for part in kids(tree, "symbol"):
         unit, style = (int(v) for v in str(part[1]).rsplit("_", 2)[1:])
-        if unit > 1:
+        if unit > 1 and not only:
             raise ValueError(f"{tree[1]} has more than one unit; ai-eda draws none of these")
-        if style > 1:
+        if style > 1 or only and unit not in (0, only):
             continue
         for item in part[2:]:
             kind = item[0] if isinstance(item, list) and item else ""
@@ -181,6 +185,7 @@ class Component:
     uuid: str
     flags: str  # exclude_from_sim ... dnp, as in the file
     fields: list  # (name, value) without the reference
+    unit: int = 0  # 1, 2: only this half of the part, whose reference is the letter less
 
 
 @dataclass
@@ -195,6 +200,7 @@ class Design:
     near: list  # (ref, ref): a capacitor and the circuit it belongs to
     ir: dict
     source: Path  # the schematic it was read from
+    halves: dict = field(default_factory=dict)  # ref of a dual potentiometer -> the refs of its two halves in ``parts``
 
     def __post_init__(self) -> None:
         self.net_of = {pin: net for net, pins in self.nets.items() for pin in pins}
@@ -212,7 +218,11 @@ class Design:
         return next((self.net_of.get((ref, n)) for n, o in pins.items() if o == (-out[0], -out[1]) and n != number), None)
 
     def is_connector(self, ref: str) -> bool:
-        return self.parts[ref].symbol.startswith("Connector")
+        return self.parts[ref].symbol.startswith("Connector") and not self.is_module(ref)
+
+    def is_module(self, ref: str) -> bool:
+        """Whether a part is a bought module that is drawn as the header it sits on."""
+        return self.parts[ref].symbol.startswith("Connector") and re.match(r"(U|IC|A|PS|MOD)\d", ref) is not None
 
 
 def read(path: Path) -> str:
@@ -221,6 +231,11 @@ def read(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise ValueError(f"there is no {path}") from None
+
+
+def halves_of(parts: dict) -> dict:
+    """The dual potentiometers among ``{ref: (the numbers of its pins, the name of its footprint)}``, each with the refs of its two halves."""
+    return {ref: (f"{ref}A", f"{ref}B") for ref, (numbers, footprint) in parts.items() if numbers == set("123456") and re.search(r"Potentiometer.*(Dual|Double)", footprint)}
 
 
 def read_design(folder: Path, called: str = "") -> Design:
@@ -243,12 +258,24 @@ def read_design(folder: Path, called: str = "") -> Design:
             flags = " ".join(f"({f} {word(tree, f, d)})" for f, d in (("exclude_from_sim", "no"), ("in_bom", "yes"), ("on_board", "yes"), ("dnp", "no")))
             parts[ref] = Component(ref, values.get("Value", ""), word(tree, "lib_id"), word(tree, "uuid"), flags, [f for f in fields if f[0] != "Reference"])
     shapes = {c.symbol: read_symbol(symbols[c.symbol]) for c in parts.values()}
+    halves = halves_of({ref: ({p.number for p in shapes[c.symbol].pins}, dict(c.fields).get("Footprint", "")) for ref, c in parts.items()})
+    if halves:
+        try:
+            symbols[DUAL] = library_symbol(ir, DUAL.split(":")[1], "Device")
+        except NotHere:
+            halves = {}  # it stays the symbol of the design
+    for ref, both in halves.items():
+        whole = parts.pop(ref)
+        for unit, half in enumerate(both, 1):
+            parts[half] = replace(whole, ref=half, symbol=f"{DUAL}/{unit}", unit=unit, uuid=whole.uuid if unit == 1 else str(uuid.uuid5(NAMESPACE, whole.uuid)))
+            shapes[parts[half].symbol] = read_symbol(symbols[DUAL], unit)
     nets, kinds = {}, {}
     for net in ir["nets"]:
-        nets[net["name"]] = [(p["component_ref"], p["pin_number"]) for p in net["pins"] if p["component_ref"] in parts]
+        pins = [(halves[p["component_ref"]][p["pin_number"] in "456"] if p["component_ref"] in halves else p["component_ref"], p["pin_number"]) for p in net["pins"]]
+        nets[net["name"]] = [pin for pin in pins if pin[0] in parts]
         kinds[net["name"]] = "power" if net["kind"] == "signal" and SUPPLY.fullmatch(net["name"]) else net["kind"]
     near = [(a["terminal"]["component_ref"], a["ic_pin"]["component_ref"]) for a in (ir.get("topology") or {}).get("pin_associations") or ()]
-    return Design(called or name, folder, parts, symbols, shapes, nets, kinds, near, ir, source)
+    return Design(called or name, folder, parts, symbols, shapes, nets, kinds, near, ir, source, halves)
 
 
 # ------------------------------------------------------------------------------------------------ the blocks
@@ -333,9 +360,13 @@ def read_plan(path: Path, design: Design) -> Plan:
     if data.get("format") != FORMAT:
         wrong.append(f"format: {FORMAT!r} is expected")
     blocks, owner = [], {}
+
+    def each(refs: list) -> list:
+        return [part for ref in refs for part in design.halves.get(ref, [ref])]
+
     for i, node in enumerate(data.get("blocks") or []):
         node = check(node, BLOCK_KEYS, f"blocks[{i}]")
-        block = Block(node.get("id", ""), node.get("title", ""), [str(p) for p in node.get("parts", [])], node.get("text", ""),
+        block = Block(node.get("id", ""), node.get("title", ""), each([str(p) for p in node.get("parts", [])]), node.get("text", ""),
                       [str(v) for v in node.get("in", [])], [str(v) for v in node.get("out", [])], node.get("note", ""), again=node.get("try", 1))
         if not 1 <= block.again <= 99:
             wrong.append(f"blocks[{i}].try: 1, 2, 3 ... is expected, each another arrangement of its sheet")
@@ -379,7 +410,7 @@ def read_plan(path: Path, design: Design) -> Plan:
         for block in told or [""]:
             if not isinstance(block, str) or block not in {b.id for b in blocks}:
                 wrong.append(f"from.{net}: there is no block {block!r}")
-    captions = [(re.split(r"[\s,]+", refs.strip()), words) for refs, words in (data.get("captions") or {}).items()]
+    captions = [(each(re.split(r"[\s,]+", refs.strip())), words) for refs, words in (data.get("captions") or {}).items()]
     for refs, words in captions:
         if any(ref not in owner for ref in refs) or len({owner[ref] for ref in refs}) > 1:
             wrong.append(f"captions: {' '.join(refs)!r} must be one part or several of one block, as in \"R1 R2\"")
@@ -521,12 +552,10 @@ def equals(design: Design, plan: Plan) -> tuple:
     """The blocks with the same circuit, such as the phases of an inverter: ``((their ids), ...)``."""
     groups: dict = {}
     for b in plan.blocks:
-        pins: dict = {ref: [] for ref in b.parts}
-        for (ref, number), net in design.net_of.items():
-            if ref in pins:
-                pins[ref].append((number, net))
+        shapes = {ref: design.shapes[design.parts[ref].symbol] for ref in b.parts}
+        pins = {ref: [(i, design.net_of[(ref, p.number)]) for i, p in enumerate(shape.pins) if (ref, p.number) in design.net_of] for ref, shape in shapes.items()}
         here = Counter(net for joined in pins.values() for _, net in joined)
-        form = sorted((design.parts[ref].symbol, sorted((number, here[net], here[net] < len(design.nets[net]), design.kinds[net]) for number, net in joined))
+        form = sorted((shapes[ref].name, sorted((i, here[net], here[net] < len(design.nets[net]), design.kinds[net]) for i, net in joined))
                       for ref, joined in pins.items())
         groups.setdefault(repr(form), []).append(b)
     return tuple(tuple(b.id for b in blocks) for blocks in groups.values() if len(blocks) > 1 and len(blocks[0].parts) > 2)
@@ -581,7 +610,10 @@ def pages_of(design: Design, plan: Plan, words: dict) -> list:
             name, title = "-".join(b.id for b in group), " · ".join(titles)
             name = "circuit" if len(groups) == 1 else name if len(name) <= 40 else f"{first.id[:18]}-to-{group[-1].id[:18]}"
             whole = len(groups) == 1 or dia.width_of(title, HEAD, True) > ACROSS
-            listed = " · ".join(f"{t} ({' '.join(sorted(b.parts, key=lay.natural))})" for t, b in zip(titles, group))
+            holes = {ref for b in group for ref in b.parts if (symbol := design.parts[ref].symbol).startswith("Mechanical:")
+                     or re.fullmatch(r"M?H\d+", ref) and len(design.shapes[symbol].pins) < 2}  # no part of what a block does
+            named = [*((t, set(b.parts) - holes) for t, b in zip(titles, group)), (words["holes"], holes)]
+            listed = " · ".join(f"{t} ({' '.join(sorted(refs, key=lay.natural))})" for t, refs in named if refs)
             pages.append(Page(name, plan.title if whole else title, f"{words['blocks']}: {listed}", [f"{t}: {b.note}" for t, b in zip(titles, group) if b.note], group))
         while pages[-1].id.lower() in taken:
             pages[-1].id += "_1"
@@ -681,46 +713,248 @@ def plugs(design: Design, plan: Plan) -> tuple:
     return into - out, out - into
 
 
-def feeders(design: Design, plan: Plan) -> dict:
-    """``{net of kind power: (the part that feeds it, the net before that part or None)}``, followed from the outputs of regulators
-    and from the connectors that bring a supply in, through fuses, diodes, coils, shunts and transistors. Between a fuse and a switch
-    may be a net that the file calls a signal: it is passed, not told."""
+def common(contacts: list) -> list:
+    """Where the common contacts of a switch, relay or jumper lie: of three the one as far from the one other as from the other, of two poles
+    that KiCad names A, B and C the pins B, else those of the side with fewer; a part with two contacts has one as well."""
+    places = {(p.x, p.y): p for p in contacts}  # two pins at one place are one contact
+    if len(places) < 4:
+        found = [at for at in places if len({round(math.dist(at, other), 2) for other in places if other != at}) == 1]
+        return found[:1] if len(places) == 2 or len(found) == 1 else []
+    if len(places) == 6 and {p.name for p in contacts} == {"A", "B", "C"}:
+        return [at for at, p in places.items() if p.name == "B"]
+    sides = [[at for at, p in places.items() if p.out == out] for out in dict.fromkeys(p.out for p in contacts)]
+    return min(sides, key=len) if len(sides) == 2 else []
+
+
+def through(ref: str, pins: list, here: lay.Pin) -> list:
+    """The pins of a part between two supplies where a current that comes in at ``here`` can leave: a diode leads from A to K only, a
+    transistor or a resistor from end to end, a switch or relay between a common contact and those nearest to it, and nothing from the
+    coil of a relay, whose pins KiCad calls A1 and A2 or draws farthest left."""
+    if ref[0] in "QR":  # not from the gate, nor to where a shunt is measured
+        return [p for p in pins if p.out == (-here.out[0], -here.out[1])]
+    if ref[0] == "D" and any(p.name for p in pins):  # else a dual diode, whose common pin is like the common contact of a switch
+        return [] if here.name.startswith("K") or len(pins) > 3 else [p for p in pins if not p.name.startswith("A")]
+    aside = {"SH", "MP", "PE"}  # a shield
+    if re.match(r"K\d", ref):
+        aside |= {"A1", "A2", "B1", "B2"} & {p.number for p in pins} or {p.number for p in pins if p.x == min(q.x for q in pins)}
+    elif ref[0] == "S" and "K" in {p.name for p in pins}:  # the lamp in a switch
+        aside |= {p.number for p in pins if p.name in ("A", "K")}
+    contacts = [p for p in pins if p.number not in aside]
+    hubs = common(contacts)
+    if here not in contacts or not hubs:
+        return []
+
+    def hub(p: lay.Pin) -> tuple:
+        return min(hubs, key=lambda at: math.dist(at, (p.x, p.y)))
+
+    return [p for p in contacts if hub(p) == hub(here) and ((p.x, p.y) in hubs) != ((here.x, here.y) in hubs)]
+
+
+BATTERY = re.compile(r"(\bBAT(T|TERY|TERIES)?|\bACCU|18650|\bCR\d{4}|(^|(COIN|BUTTON|ION|LIPO|18650|LITHIUM|BATTERY|POUCH|ACID|MH) )CELLS?"
+                     r"|\bLI-?(ION|PO|FEPO4)|배터리|(?<!운)전지)\d?( ?(PACK|HOLDER|INPUT|CONNECTOR|TERMINALS?|팩|홀더|입력|커넥터|단자))?"
+                     r"( [\d.]+ ?(V|X|S|M?AH)\b.{0,6})?$", re.IGNORECASE)
+BRINGS = re.compile(r"SUPPLY|POWER|ADAPT|전원|어댑터", re.IGNORECASE)
+LEADS = r"(F|D|L|FB|SW|S|K|JP|Q|R|RS|TH)\d"  # parts that lead a supply on
+BOARD = re.compile(r"\+?(3V|3\.3V|5V|VBUS|VUSB|USB$|VBAT$)", re.IGNORECASE)  # pins at which a development board gives a supply
+
+
+def on(design: Design, ref: str) -> list:
+    """The nets on a part, in the order of its pins."""
+    return list(dict.fromkeys(net for p in design.shapes[design.parts[ref].symbol].pins if (net := design.net_of.get((ref, p.number)))))
+
+
+def is_link(design: Design, ref: str) -> bool:
+    """Whether a connector leads to a switch or a meter on wires: it carries supplies only, two or more, and nothing they return by. The two
+    ends of an alternating supply look alike, but lead to a transformer or a bridge."""
+    nets = on(design, ref)
+    return (design.is_connector(ref) and len(nets) > 1 and all(design.kinds[net] == "power" and not is_negative(net) for net in nets)
+            and not any(re.search("Transf|TRANSF|Bridge", design.parts[other].symbol) for net in nets for other, _ in design.nets[net]))
+
+
+def is_battery(design: Design, plan: Plan, ref: str) -> bool:
+    """Whether a part is a battery, or the plug of one by the last word of its value or of its text in ``in``: a battery gauge is none."""
+    if not design.is_connector(ref):
+        return re.search(r":(Battery|Solar_Cell)", design.parts[ref].symbol) is not None
+    texts = [text for b in plan.blocks for text in b.inputs if ref in named_in(text)]
+    said = [re.split(r"\s(?:with|and|및)\s", text)[0] for text in (*texts, design.parts[ref].value)] if texts else []
+    return any(BATTERY.search(words.strip(" -")) for text in said for words in re.split(r"[(),;&+/]", text))
+
+
+def suppliers(design: Design, plan: Plan) -> tuple:
+    """``(the batteries, and the connectors that ``in`` names whose supply comes from outside whatever leads to it on the board; those that
+    bring one in where nothing on the board gives it)``. The first bring in nothing else, or are where a USB device is plugged in, or a
+    battery by their name, such as a cell with a thermistor; the others are named in ``out`` as well."""
     into, out = plugs(design, plan)
+    called = dict.fromkeys(ref for b in plan.blocks for text in b.inputs for ref in named_in(text) if ref in design.parts and design.is_connector(ref))
+    first, then = {ref: 0 for ref in design.parts if not design.is_connector(ref) and is_battery(design, plan, ref)}, []
+    for ref in called:
+        only = carries(design, [ref]) - {"ground"} == {"power"}
+        types = {design.types[pin] for net in on(design, ref) for pin in design.nets[net] if pin[0] == ref and design.kinds[net] == "power"}
+        if is_link(design, ref):
+            continue
+        if is_battery(design, plan, ref) or only and ref in into:
+            first[ref] = 1 if only else 2
+        elif re.search(r":USB(3?_[BC]|_OTG)", design.parts[ref].symbol) or "power_out" in types and ref in into:
+            first[ref] = 3
+        elif only:
+            then.append(ref)
+    return sorted(first, key=lambda ref: (first[ref], lay.natural(ref))), then
+
+
+def trace(design: Design, plan: Plan) -> tuple:
+    """``({net of kind power: (the part that feeds it, the net before that part or None)}, {net: [(another part that can feed it, the net
+    before that, whether nothing can flow back there)]})``, followed from the outputs of regulators, from batteries and from the connectors that
+    bring a supply in, through fuses, diodes, coils, shunts and transistors. Between a fuse and a switch, or a switching regulator and its
+    coil, may be a net that the file calls a signal: it is passed, not told."""
+    (into, out), (first, then) = plugs(design, plan), suppliers(design, plan)
     power = {net for net, kind in design.kinds.items() if kind == "power"}
-    found: dict = {}
+    coils = {net for net, pins in design.nets.items() if design.kinds[net] == "signal" and any(re.match(r"L\d", ref) for ref, _ in pins)}
+    below = {net for net in power if is_negative(net) and not switched_low(design, net)}
 
-    def follow() -> None:
-        todo, passed = [(net, net) for net in found], set()  # a net, and the last supply before it
-        while todo:
-            net, supply = todo.pop(0)
-            for ref, _ in design.nets[net]:
-                pins, series = design.shapes[design.parts[ref].symbol].pins, re.match(r"(F|D|L|FB|SW|S|K|JP)\d", ref) is not None
-                if len(pins) > 4 or not series and (net not in power or re.match(r"(R|RS|Q)\d", ref) is None):
-                    continue
-                for pin in pins:
-                    other = design.net_of.get((ref, pin.number))
-                    if other in power and other not in found:
-                        found[other] = ref, supply
-                        todo.append((other, other))
-                    elif series and design.kinds.get(other or "") == "signal" and other not in passed:
-                        passed.add(other)
-                        todo.append((other, supply))
+    def supplied(ref: str) -> list:
+        """The nets that supply a chip."""
+        return [design.net_of.get((ref, p.number)) for p in design.shapes[design.parts[ref].symbol].pins if p.kind == "power_in"]
 
-    for (ref, number), kind in design.types.items():
-        net = design.net_of.get((ref, number))
-        if kind == "power_out" and net in power and net not in found:
-            source = next((design.net_of.get((ref, p.number)) for p in design.shapes[design.parts[ref].symbol].pins
-                           if p.kind == "power_in" and design.net_of.get((ref, p.number)) in power - {net}), None)
-            found[net] = ref, source
-    follow()
-    plug = [ref for ref in sorted(design.parts, key=lay.natural) if design.is_connector(ref)]
-    for ref in sorted(plug, key=lambda r: (r in out, r not in into)):  # one after the other: what the first feeds needs no second one
-        for pin in design.shapes[design.parts[ref].symbol].pins:
-            net = design.net_of.get((ref, pin.number))
-            if net in power and net not in found:
-                found[net] = ref, None
-        follow()
-    return found
+    def leaving(ref: str, number: str, net: str, weak: bool = False) -> list:
+        """The nets a current of ``net`` can go to in a part; ``weak``: through more than 10 ohms as well."""
+        pins = design.shapes[design.parts[ref].symbol].pins
+        if design.is_module(ref):  # a converter or a charger, when it carries nothing but supplies
+            nets = {n for n in on(design, ref) if design.kinds[n] != "ground" and not is_negative(n)}
+            return sorted(nets - {net}) if nets <= power else []
+        if design.types.get((ref, number)) == "power_in" and not design.is_connector(ref):
+            return [n for p in pins if p.kind in ("output", "power_out", "open_emitter", "passive") and (n := design.net_of.get((ref, p.number)))
+                    and (n in coils or p.kind == "power_out" and design.kinds[n] == "signal")]
+        if not re.match(LEADS + r"|C\d", ref) and (ref in out or not is_link(design, ref)) or ref[0] == "R" and not weak and ohms(design.parts[ref].value) > 10:
+            return []
+        here, found = next(p for p in pins if p.number == number), []
+        for p in pins:
+            n = design.net_of.get((ref, p.number))
+            if n is None or n == net or not (here in through(ref, pins, p) if {n, net} & below else p in through(ref, pins, here)):
+                continue  # below ground the current flows the other way
+            passes = design.kinds[n] == "signal" and (ohms(design.parts[ref].value) <= 1 if ref[0] == "R" else ref[0] not in "QT")  # a shunt, not a divider
+            if n in coils and net in coils if ref[0] == "C" else n in power or n in coils or passes:
+                found.append(n)
+        return found
+
+    def way_to(net: str | None, found: dict) -> list:
+        """A supply and those it comes from."""
+        way: list = []
+        while net and net not in way:
+            way.append(net)
+            net = found.get(net, ("", None))[1]
+        return way
+
+    def follow(found: dict) -> tuple:
+        """``(found and what its supplies lead to, {signal that is passed: the last supply before it})``. Nothing leads back to where it
+        comes from: the diode that protects a regulator does not feed its input."""
+        found, passed = dict(found), {}
+        for weak in (False, True):
+            todo = [(net, net, found[net][0]) for net in sorted(found, key=lambda n: not design.is_connector(found[n][0]))]  # from outside first
+            todo += [(net, supply, "") for net, supply in passed.items()]
+            while todo:
+                net, supply, by = todo.pop(0)
+                for ref, number in design.nets[net]:
+                    for other in leaving(ref, number, net, weak) if ref != by else ():
+                        if other in power and other not in found and other not in way_to(supply, found):
+                            found[other] = ref, supply
+                            todo.append((other, other, ref))
+                        elif other not in power and other not in passed:
+                            passed[other] = supply
+                            todo.append((other, supply, ref))
+        return found, passed
+
+    def makes(net: str) -> bool:
+        """Whether a converter that the net does not supply itself gives it over a coil or a diode."""
+        for ref, number in design.nets[net]:
+            other = design.other(ref, number) if ref[0] in "LD" else None
+            if other in coils and any(sources and net not in sources for r, _ in design.nets[other] if (sources := [n for n in supplied(r) if n in power])):
+                return True
+        return False
+
+    def bring(ref: str, found: dict) -> dict:
+        """The supplies that nothing feeds yet and that a battery or a connector may bring in."""
+        mixed = "signal" in carries(design, [ref])
+        return {net: (ref, None) for net in on(design, ref) if net in power and net not in found and not (mixed and ref in first and makes(net))}
+
+    def leads_back(ref: str, number: str, other: str) -> bool:
+        """Whether a part that leads from a pin to another net leads the other way as well: a fuse does, a diode does not."""
+        pins = design.shapes[design.parts[ref].symbol].pins
+        here = next(p for p in pins if p.number == number)
+        return any(p in through(ref, pins, here) and here in through(ref, pins, p) for p in pins if design.net_of.get((ref, p.number)) == other)
+
+    def others(found: dict) -> dict:
+        """The second result: what else leads to a supply that does not come from it."""
+        ways: dict = {net: [(ref, source, True) for ref, source in more] for net, more in twice.items()}
+        for supply in found:
+            back, todo, seen = way_to(supply, found), [(supply, False)], {supply}
+            while todo:
+                net, one_way = todo.pop(0)
+                for ref, number in design.nets[net]:
+                    for other in leaving(ref, number, net):
+                        strict = one_way or design.is_module(ref) or not leads_back(ref, number, other)
+                        if other in found and other not in back and found[other][0] != ref and (strict or len(back) <= len(way_to(other, found))):
+                            ways.setdefault(other, []).append((ref, supply, strict))
+                        elif other not in power and other not in seen:
+                            seen.add(other)
+                            todo.append((other, strict))
+        return ways
+
+    found, made, twice = {}, [], {}
+    for ref, part in design.parts.items():
+        pins, sources = design.shapes[part.symbol].pins, [net for net in supplied(ref) if net in power]
+        gives = [net for p in pins if p.kind == "power_out" and (net := design.net_of.get((ref, p.number))) in power]
+        if "Bridge" in part.symbol:
+            gives, sources = [design.net_of.get((ref, p.number)) for p in pins if p.name in ("+", "-")], [net for net in on(design, ref) if net in power]
+        elif ref[0] == "D" and len(pins) == 2:  # from the winding of a transformer
+            ends = {p.name: design.net_of.get((ref, p.number)) for p in pins}
+            gives = [ends.get("K")] if any(re.search("Transf|TRANSF", design.parts[other].symbol) for other, _ in design.nets.get(ends.get("A") or "", ())) else []
+        if is_board(design, ref) or ref in out:
+            continue
+        for net in gives:
+            source = next((n for n in sources if n not in gives), None)
+            if net in power and (source or "Bridge" in part.symbol):
+                if found.setdefault(net, (ref, source))[0] != ref:
+                    twice.setdefault(net, []).append((ref, source))
+            elif net in power and net not in sources:  # else the output of a chip that is bridged, since its supply is as low
+                made.append((ref, net))
+    for ref in first:
+        found.update(bring(ref, found))
+    found, passed = follow(found)  # before the outputs of what has no supply of its own: it may get one where it could give one
+    for ref in (ref for ref in design.parts if is_board(design, ref)):
+        pins = sorted((p for p in design.shapes[design.parts[ref].symbol].pins if BOARD.match(p.name)), key=lambda p: "3" in p.name)
+        made += [(ref, net) for p in pins if (net := design.net_of.get((ref, p.number))) in power]
+    fed = set(found)
+    for ref, net in made:
+        if net not in found:
+            found[net] = ref, next((n for n in on(design, ref) if n in found and n in power), None)
+        elif net not in fed and found[net][0] != ref:
+            twice.setdefault(net, []).append((ref, None))
+    found, passed = follow(found)
+    rest = [ref for ref in design.parts if design.is_connector(ref) and ref not in out]
+    while rest:  # one after the other: what the first feeds needs no second one
+        ways = {ref: (own, *follow({**found, **own})) for ref in rest if (own := bring(ref, found))}
+        if not ways:
+            break
+        best = min(ways, key=lambda r: (r not in then, r not in into, len(found) + len(ways[r][0]) - len(ways[r][1]), -len(ways[r][1]), lay.natural(r)))
+        found, passed, rest = ways[best][1], ways[best][2], [ref for ref in ways if ref != best]
+    for net, (ref, source) in found.items():
+        if source is None and not design.is_connector(ref):  # a regulator behind a fuse, or a board that a plug with signals feeds
+            before = [n if n in found else passed.get(n) for n in supplied(ref)]
+            found[net] = ref, next((n for n in before if n and found[n][0] != ref and net not in way_to(n, found)), None)
+    return found, others(found)
+
+
+def is_board(design: Design, ref: str) -> bool:
+    """Whether a part is a development board, which has a regulator and a USB port or a battery of its own."""
+    part = design.parts[ref]
+    names = [p.name for p in design.shapes[part.symbol].pins]
+    return part.symbol.startswith(("MCU_Module:", "RF_Module:")) and any(re.match(r"\+?(3V|3\.3V)", n) for n in names) and any(
+        re.match(r"\+?(5V|VIN|VBUS|VUSB|VSYS|USB$|VBAT)", n, re.IGNORECASE) for n in names)
+
+
+def feeders(design: Design, plan: Plan) -> dict:
+    """``{net of kind power: (the part that feeds it, the net before that part or None)}``."""
+    return trace(design, plan)[0]
 
 
 def carries(design: Design, refs: list) -> set:
@@ -779,7 +1013,45 @@ def of_net(told: dict, net: str) -> object:
 
 def origins(design: Design, plan: Plan, rails: dict) -> dict:
     """``{net: Flow}`` for the nets of more than one block; of a supply also of one."""
-    found, feeder = {}, {net: ref for net, (ref, _) in feeders(design, plan).items()}
+    found, (feeder, others), out, home = {}, trace(design, plan), plugs(design, plan)[1], {ref: b.id for b in plan.blocks for ref in b.parts}
+    sure = {ref for refs in suppliers(design, plan) for ref in refs}
+    may = [ref for ref in design.parts if design.is_connector(ref) and ref not in out and any(design.kinds[net] == "power" for net in on(design, ref))]
+    own = [ref for ref in design.parts if is_battery(design, plan, ref) or is_board(design, ref) or design.is_module(ref)]
+    brought = [net for net, (ref, before) in feeder.items() if before is None and design.is_connector(ref) and not is_negative(net)]
+    only_way = len({home[ref] for ref in may + own}) == 1 and len(brought) == 1
+
+    def beside(net: str, ref: str) -> list:
+        """The connectors in other blocks that may bring a supply as well."""
+        return [plug for plug in may if home[plug] != home[ref] and net in on(design, plug)]
+
+    def certain(net: str, seen: tuple = ()) -> bool:
+        """Whether the connections tell what feeds a supply. A plug that carries signals too may bring it as well as take it, such as that
+        of a sensor, which a module feeds, unless it is the only way in; and so may what lies behind it, up to a part that leads one way only."""
+        ref, before = feeder[net]
+        if before is None and design.is_connector(ref):
+            return ref in sure or only_way or any(design.types[pin] == "power_out" for pin in design.nets[net] if pin[0] == ref)
+        if before is None and any(BRINGS.search(text) for b in plan.blocks for text in b.inputs for plug in beside(net, ref) if plug in named_in(text)):
+            return False  # a board that a plug feeds, or one that is fed over its own USB port
+        both = design.is_connector(ref) or design.is_module(ref) or re.match(LEADS, ref) and ref[0] not in "DL" or ref[0] == "L" and before in on(design, ref)
+        if ref.startswith("JP") and beside(net, ref):  # which may be open
+            return False
+        if both and before in (*seen, net):  # two switches that feed each other
+            return False
+        return not both or before not in feeder or of_net(plan.origin, before) is not None or certain(before, (*seen, net))
+
+    def flow_of(net: str) -> Flow:
+        """The block that feeds a supply. When another one can as well, that one charges a battery, or nobody knows which of the two does."""
+        ref, way = feeder[net][0], [net]
+        while (step := feeder[way[-1]])[0][0] not in "DL" and re.match(LEADS, step[0]) and step[1] in feeder and step[1] not in way:  # behind a fuse or a switch
+            way.append(step[1])
+        root = feeder[way[-1]][0]
+        battery, passes = is_battery(design, plan, root), design.is_connector(ref) or re.match(LEADS, ref)
+        more = {home[other] for other, _, strict in others.get(net, ())
+                if (battery or not design.is_module(other)) and (strict or passes and not battery)} - {home[ref]}
+        if battery and more and "Solar" not in design.parts[root].symbol:
+            return Flow([b.id for b in plan.blocks if b.id in more] + [home[ref]], True, True)
+        return Flow([home[ref]], (not more or battery) and certain(net))
+
     for net, pins in design.nets.items():
         blocks = {b.id: b.parts for b in plan.blocks if any(ref in b.parts for ref, _ in pins)}
         told = [name for name in of_net(plan.origin, net) or () if name in blocks]
@@ -788,10 +1060,11 @@ def origins(design: Design, plan: Plan, rails: dict) -> dict:
         elif len(blocks) < 2 and net not in rails or not blocks:
             continue
         elif net in feeder:
-            found[net] = Flow([next(name for name, parts in blocks.items() if feeder[net] in parts)])
+            found[net] = flow_of(net) if len(blocks) > 1 else Flow([home[feeder[net][0]]])
         elif net in rails:
-            found[net] = Flow([next((name for name, parts in blocks.items() if any(not ref.startswith("C") and design.types.get((ref, number)) != "power_in"
-                                                                                   for ref, number in pins if ref in parts)), next(iter(blocks)))])
+            found[net] = Flow([next((name for name, parts in blocks.items() if any(not ref.startswith("C") and ref not in out and design.types.get((ref, number)) != "power_in"
+                                                                                   for ref, number in pins if ref in parts)), next(iter(blocks)))],
+                              len(blocks) < 2 or rails[net] == "ground")
         else:
             says: dict = {}
             for name, parts in blocks.items():
@@ -837,7 +1110,10 @@ def sheet_of(design: Design, page: Page, pages: list, rails: dict, origin: dict,
     homes = {ref: b.id for b in blocks for ref in b.parts if ref in page.parts}
     home = {b.id: set(b.parts) <= set(page.parts) for b in blocks}
     felt = {net for net, role in rails.items() if role == "supply" and not home[origin[net].sources[0]] and senses(design, net, page.parts)}
-    rails = {net: role for net, role in rails.items() if net not in felt}  # what is only measured here comes in like a signal
+    others = {net: [p.parts for p in pages if p is not page and any(ref in p.parts for ref, _ in design.nets[net])] for net in rails}
+    told = {net for net, role in rails.items() if role == "supply" and home[origin[net].sources[0]] and others[net]
+            and all(senses(design, net, there) for there in others[net]) and sum(1 for ref, _ in design.nets[net] if ref in page.parts) <= FEW}
+    rails = {net: role for net, role in rails.items() if net not in felt | told}  # what is only measured comes in like a signal, and so it leaves
     for ref in page.parts:
         c = design.parts[ref]
         nets = {p.number: design.net_of[(ref, p.number)] for p in design.shapes[c.symbol].pins if (ref, p.number) in design.net_of}
@@ -862,7 +1138,7 @@ def sheet_of(design: Design, page: Page, pages: list, rails: dict, origin: dict,
         else:
             if role != "ground" and whole and here <= 3 and (fed or "power_in" not in kinds):
                 role = "wire"
-            elif role == "supply" and mine and here <= 10:
+            elif role == "supply" and mine and here <= FEW:
                 role = "line"
             if role != "wire" and not fed and mine:
                 flags.add(net)
@@ -874,29 +1150,39 @@ def sheet_of(design: Design, page: Page, pages: list, rails: dict, origin: dict,
              for net, role in roles.items() if role in ("port", "ports")}
     low = {net for net, role in rails.items() if role in ("ground", "negative")} | returns(design, rails)
     wired = {net for net, role in roles.items() if role == "wire"}
-    names = measured(design) | {net for net in wired if design.kinds[net] == "power"}
+    names = measured(design) | {net for net in wired if design.kinds[net] == "power" or net in origin}  # the main sheet names those between blocks
     also = {net for net in wired if any(design.is_connector(ref) for ref, _ in design.nets[net]) and telling(design, net)}
+    serves = served(design, homes, roles)
+    for net in [net for net, role in roles.items() if role == "line"]:
+        chips = {ref for ref, number in design.nets[net] if ref in parts and design.types.get((ref, number)) == "power_in" and not design.is_connector(ref)}
+        if len(chips) > 1 and any(chip in chips and design.net_of[(chip, number)] == net for chip, number in serves.values()):
+            roles[net] = "supply"  # at a wire that several chips share nothing would tell whose bypass capacitor it is
     return lay.Sheet(parts, roles, ways, flags, sides, high, leads, names, low, paths_of(design, rails, felt), {net: ref for net, (ref, _) in feeds.items()}, also, mates,
-                     homes if len(set(homes.values())) > 1 else {}, page.again, served(design, homes, roles))
+                     homes if len(set(homes.values())) > 1 else {}, page.again, serves)
 
 
 def served(design: Design, homes: dict, roles: dict) -> dict:
-    """``{bypass capacitor: (chip, the pin of it at that supply)}`` for the capacitors of a sheet with a symbol of a supply and one of ground:
-    as the design file associates them, else the only chip of their block that this supply feeds, or the only transistor there. ``homes``: the
-    parts of the sheet and their blocks."""
-    found: dict = {}
+    """``{bypass capacitor: (chip, the pin of it at that supply)}`` for the capacitors of a sheet between a supply and ground and the chips of
+    their blocks: as the design file associates them, else the only chip there that this supply feeds, or the only transistor. One whose chip
+    is elsewhere belongs to none here. ``homes``: the parts of the sheet and their blocks."""
+    found, elsewhere, supplies = {}, set(), {"supply", "negative", "line"}
     pins = {ref: design.shapes[design.parts[ref].symbol].pins for ref in homes}
     for entry in (design.ir.get("topology") or {}).get("pin_associations") or ():
         small, chip = ((entry[end]["component_ref"], entry[end]["pin_number"]) for end in ("terminal", "ic_pin"))
-        if small[0] in homes and chip[0] in homes and roles.get(design.net_of.get(small, "")) in ("supply", "negative") and design.net_of.get(chip) == design.net_of[small]:
-            found.setdefault(small[0], chip)
+        if (small[0] in homes and chip[0] in design.parts and len(design.shapes[design.parts[chip[0]].symbol].pins) > 2  # another capacitor is no chip
+                and roles.get(design.net_of.get(small, "")) in supplies and design.net_of.get(chip) == design.net_of[small]):
+            if homes.get(chip[0]) == homes[small[0]]:
+                found.setdefault(small[0], chip)
+            else:
+                elsewhere.add(small[0])
     for ref, block in homes.items():
         ends = {roles[net] for net in {design.net_of.get((ref, p.number)) for p in pins[ref]} if net}
-        if ref[0] != "C" or not design.shapes[design.parts[ref].symbol].two_ended or "ground" not in ends or not ends & {"supply", "negative"}:
+        if ref[0] != "C" or not design.shapes[design.parts[ref].symbol].two_ended or "ground" not in ends or not ends & supplies:
             found.pop(ref, None)
-        elif ref not in found:
+        elif ref not in found and ref not in elsewhere:
             supply = next(net for net in (design.net_of[(ref, p.number)] for p in pins[ref]) if roles[net] != "ground")
-            there = [pin for pin in design.nets[supply] if homes.get(pin[0]) == block and not design.is_connector(pin[0]) and len(pins[pin[0]]) > 2]
+            there = [pin for pin in design.nets[supply] if homes.get(pin[0]) == block and len(pins[pin[0]]) > 2
+                     and not design.is_connector(pin[0]) and not re.match(r"(SW|S|K|JP|RV)\d", pin[0])]  # what a supply only passes is no chip
             fed = dict([pin for pin in there if design.types[pin] in ("power_in", "power_out")] or there)
             if len(fed) == 1:
                 found[ref], = fed.items()
@@ -994,7 +1280,7 @@ def own_plan(design: Design) -> Plan:
     groups = [{ref} for ref in refs]
 
     def between(a: set, b: set) -> float:
-        return sum(bond.get(x, {}).get(y, 0) for x in a for y in b) / (len(a) * len(b)) ** 0.5
+        return math.fsum(bond.get(x, {}).get(y, 0) for x in a for y in b) / (len(a) * len(b)) ** 0.5
 
     for full, wanted in ((16, math.ceil(len(refs) / 11)), (MOST, CROWD)):  # blocks that read well, then as large as they must be
         while len(groups) > wanted:
@@ -1058,16 +1344,16 @@ INK = {"title": (26, 43, 87), "text": (70, 70, 70), "signal": (60, 88, 130), "su
 GROUNDS = {"GNDA": r"AGND|GNDA|GND_A|A_GND", "GNDD": r"DGND|GNDD|GND_D|D_GND", "GNDPWR": r"PGND|GNDPWR|GND_P|P_GND"}
 FACES = {"win32": ["Malgun Gothic"], "darwin": ["Apple SD Gothic Neo"]}
 WORDS = {
-    "en": {"takes": "Supplied by", "gives": "Supplies", "page": "page {n}", "ground": "{names} is common to all sheets.",
+    "en": {"takes": "Supplied by", "gives": "Supplies other blocks with", "page": "page {n}", "ground": "{names} is common to all sheets.",
            "how": "Arrows follow the connections of the detail sheets{ink}: signals by global labels, supplies by symbols of the same name.",
            "one": "Arrows follow the connections of the circuit on page 2{ink}.", "supply": "thick red: supply", "signal": "blue: signal", "senses": "voltage of",
-           "blocks": "Blocks", "circuit": "Circuit", "overview": "Block diagram", "whole": "The whole circuit",
-           "flags": "PWR_FLAG only tells KiCad's rule check where power comes in. It is no part."},
-    "ko": {"takes": "받는 전원", "gives": "보내는 전원", "page": "{n}쪽", "ground": "{names}는 모든 시트에 공통입니다.",
+           "blocks": "Blocks", "holes": "mounting holes", "circuit": "Circuit", "overview": "Block diagram", "whole": "The whole circuit",
+           "flags": "PWR_FLAG only tells KiCad's rule check that a net has power. It is no part."},
+    "ko": {"takes": "받는 전원", "gives": "다른 블록에 보내는 전원", "page": "{n}쪽", "ground": "{names}는 모든 시트에 공통입니다.",
            "how": "화살표는 세부 시트의 연결을 옮긴 것입니다{ink}. 신호는 전역 라벨, 전원은 같은 이름의 전원 기호로 이어집니다.",
            "one": "화살표는 2쪽 회로도의 연결을 옮긴 것입니다{ink}.", "supply": "굵은 빨강: 전원", "signal": "파랑: 신호", "senses": "전압 측정",
-           "blocks": "블록", "circuit": "회로도", "overview": "전체 블록도", "whole": "전체 회로",
-           "flags": "PWR_FLAG는 전원이 들어오는 곳을 KiCad 검사에 알리는 표시이며 부품이 아닙니다."},
+           "blocks": "블록", "holes": "고정 구멍", "circuit": "회로도", "overview": "전체 블록도", "whole": "전체 회로",
+           "flags": "PWR_FLAG는 이 선에 전원이 있다고 KiCad 검사에 알리는 표시일 뿐, 부품이나 입력이 아닙니다."},
 }
 
 
@@ -1166,18 +1452,18 @@ class Writer:
                 f"\t(lib_symbols\n" + "\n".join(symbols) + "\n\t)\n\t" + "\n\t".join(items) + f"\n\t{tail}(embedded_fonts no)\n)\n")
 
 
-def library_symbol(design: Design, name: str) -> str:
-    """A symbol of KiCad's ``power`` library, from the folder the design's own symbols came from."""
-    folders = [Path(p).parent for c in design.ir["components"] for p in [(c.get("symbol") or {}).get("library_path")] if p]
+def library_symbol(ir: dict, name: str, library: str = "power") -> str:
+    """A symbol of one of KiCad's libraries, from the folder the design's own symbols came from."""
+    folders = [Path(p).parent for c in ir["components"] for p in [(c.get("symbol") or {}).get("library_path")] if p]
     folders += [Path(v) for v in (os.environ.get("KICAD10_SYMBOL_DIR"), os.environ.get("KICAD_SYMBOL_DIR")) if v]
     for folder in dict.fromkeys(folders):
-        path = folder / "power.kicad_sym"
+        path = folder / f"{library}.kicad_sym"
         if path.is_file():
             text = path.read_text(encoding="utf-8")
             start = text.find(f'(symbol "{name}"')
             if start >= 0:
-                return text[start:closing(text, start)].replace(f'(symbol "{name}"', f'(symbol "power:{name}"', 1)
-    raise NotHere(f"KiCad's symbol library has no power:{name} (looked in {', '.join(str(f) for f in dict.fromkeys(folders)) or 'no folder'})")
+                return text[start:closing(text, start)].replace(f'(symbol "{name}"', f'(symbol "{library}:{name}"', 1)
+    raise NotHere(f"KiCad's symbol library has no {library}:{name} (looked in {', '.join(str(f) for f in dict.fromkeys(folders)) or 'no folder'})")
 
 
 def ground_symbol(net: str) -> str:
@@ -1213,7 +1499,7 @@ class Book:
 
     def symbol(self, name: str) -> str:
         if name not in self.power:
-            self.power[name] = library_symbol(self.design, name)
+            self.power[name] = library_symbol(self.design.ir, name)
         return self.power[name]
 
     def number(self, kind: str) -> str:
@@ -1247,8 +1533,9 @@ class Book:
         texts = {(t.owner, t.what): t for t in shape.texts}
         for ref, x, y, rot, mirror in shape.parts:
             part, fields = design.parts[ref], []
-            used[part.symbol] = design.symbols[part.symbol]
-            for name, value in [("Reference", ref), *part.fields]:
+            symbol, own = (DUAL, ref[:-1]) if part.unit else (part.symbol, ref)
+            used[symbol] = design.symbols[symbol]
+            for name, value in [("Reference", own), *part.fields]:
                 t = texts.get((ref, name))
                 if t is None:
                     fields.append(w.field(name, value, x, y, hide=True))
@@ -1259,9 +1546,9 @@ class Book:
                     justify = {"left": "right", "right": "left"}[justify]
                 fields.append(w.field(name, value, t.x, t.y, angle, justify))
             pins = " ".join(f"(pin {quoted(p.number)} (uuid {quoted(w.uid(design.name, ref, p.number))}))" for p in design.shapes[part.symbol].pins)
-            items.append(f"(symbol (lib_id {quoted(part.symbol)}) (at {mm(x)} {mm(y)} {rot}){f' (mirror {mirror})' if mirror else ''} (unit 1) {part.flags} "
+            items.append(f"(symbol (lib_id {quoted(symbol)}) (at {mm(x)} {mm(y)} {rot}){f' (mirror {mirror})' if mirror else ''} (unit {part.unit or 1}) {part.flags} "
                          f"(uuid {quoted(part.uuid)}) {' '.join(fields)} {pins} (instances (project {quoted(design.name)} "
-                         f"(path {quoted(path)} (reference {quoted(ref)}) (unit 1)))))")
+                         f"(path {quoted(path)} (reference {quoted(own)}) (unit {part.unit or 1})))))")
         items += [w.text(t.text, t.x, t.y + 0.25, lay.SIZE, "text", t.justify) for t in shape.texts if t.what == "Words"]
         for net, role, x, y, way in shape.rails:
             name = ground_symbol(net) if role == "ground" else "VCC"
@@ -1279,7 +1566,7 @@ class Book:
                 items.append(f"(label {quoted(net)} (at {mm(x)} {mm(y)} {angle}) {w.effects(lay.SIZE, justify + ' bottom')} (uuid {quoted(w.new())}))")
             else:
                 form = {"in": "input", "out": "output", "both": "bidirectional"}.get(sheet.ways.get(net, ""), "passive")
-                behind = lay.frame_length(net) + (0.4 if justify == "left" else -0.5)  # KiCad leaves more room behind a text than before it
+                behind = lay.frame_length(net) + BEHIND[form]
                 pages = sheet.leads[net] if net in self.rails else "${INTERSHEET_REFS}"  # KiCad knows the sheets of labels, not those of symbols
                 items.append(f"(global_label {quoted(net)} (shape {form}) (at {mm(x)} {mm(y)} {angle}) {w.effects(lay.SIZE, justify)} (uuid {quoted(w.new())}) "
                              f"{w.field('Intersheetrefs', pages, x + way[0] * behind, y + way[1] * behind, angle % 180, justify, hide=True)})")
@@ -1359,8 +1646,8 @@ class Book:
         told = {ref for b in self.plan.blocks for text in b.inputs + b.outputs for ref in named_in(text)}
         used = {ref for net, pins in self.design.nets.items() if self.design.kinds[net] != "ground" and any(not self.design.is_connector(r) for r, _ in pins) for ref, _ in pins}
         loose = [ref for ref in sorted(used - told, key=lay.natural) if self.design.is_connector(ref)]
-        return said + ([f"main sheet: a line without an arrow head, because the connections do not tell where these come from (name the block in \"from\", "
-                 f"two blocks when both send): {', '.join(lost)}"] if lost else []) + (
+        return said + ([f"main sheet: the connections do not tell where these come from, so a line has no arrow head, or a box may name the wrong source "
+                 f"(name the block in \"from\", two blocks when both send): {', '.join(lost)}"] if lost else []) + (
                 [f"main sheet: no block names these connectors in \"in\" or \"out\", so what is plugged in there is not shown: {', '.join(loose)}"] if loose else [])
 
     def box(self, name: str, x: float, y: float, wide: float, high: float, filled: bool, graphic: bool = False) -> str:
@@ -1390,7 +1677,7 @@ class Book:
         whole = len(self.pages) == 1 < len(plan.blocks)  # one sheet holds the whole circuit: it is the frame around the blocks
         notes = [words["one"]] if len(self.pages) == 1 else [words["how"]] + ([words["ground"].format(names=", ".join(grounds))] if grounds else [])
         rows = [(name, dia.wrap(value, 104.0, dia.FACT, outline)) for name, value in plan.facts]
-        table = sum(len(lines) * 2 + 0.4 for _, lines in rows) + (2 if rows else 0)
+        table = math.fsum(len(lines) * 2 + 0.4 for _, lines in rows) + (2 if rows else 0)
 
         def noted(kinds: set) -> list:
             """The lines below, which explain the kinds of arrows that are there."""
@@ -1542,17 +1829,26 @@ def draw_all(jobs: list) -> list:
 
 
 def drawn(design: Design, plan: Plan, lang: str) -> tuple:
-    """The sheets and their drawings. Blocks that share a sheet by the script's own choice and do not fit on it together get one each."""
+    """The sheets and their drawings. Blocks that share a sheet by the script's own choice and do not fit on it together get one each; where
+    a sheet is still too full, its bypass capacitors stand in one row, which takes less room than a place for each at its chip."""
     book = Book(design, plan, lang)
-    areas, own = [book.area(page)[1:] for page in book.pages], not plan.pages and len(book.pages) < len(plan.blocks)
+    jobs, own = [(book.sheets[page.id], *book.area(page)[1:], CORNER) for page in book.pages], not plan.pages and len(book.pages) < len(plan.blocks)
     try:
-        drawings = draw_all([(book.sheets[page.id], *area, CORNER) for page, area in zip(book.pages, areas)])
-        fits = all(drawing.size[0] <= wide and drawing.size[1] <= high for drawing, (wide, high) in zip(drawings, areas))
+        drawings = draw_all(jobs)
     except ValueError:
         if not own:
             raise
-        fits = False
-    return (book, drawings) if fits or not own else drawn(design, replace(plan, pages="each"), lang)
+        drawings = []
+    full = [i for i, (drawing, (_, wide, high, _)) in enumerate(zip(drawings, jobs)) if drawing.size[0] > wide or drawing.size[1] > high]
+    if own and (full or not drawings):
+        return drawn(design, replace(plan, pages="each"), lang)
+    full = [i for i in full if jobs[i][0].serves]
+    if full:
+        for i in full:
+            jobs[i][0].serves = {}
+        for i, drawing in zip(full, draw_all([jobs[i] for i in full])):
+            drawings[i] = drawing
+    return book, drawings
 
 
 class NotHere(Exception):
@@ -1572,6 +1868,8 @@ def write_sheets(design: Design, book: Book, drawings: list, folder: Path, files
         _, wide, high = book.area(page)
         if drawing.size[0] > wide or drawing.size[1] > high:
             problems.append(f"{page.id}: {len(page.parts)} parts do not fit on an A4 sheet; divide the block")
+        refs = [ref for ref, *_ in drawing.shape.parts]
+        problems += [f"{page.id}: {ref} is drawn {refs.count(ref)} times" for ref in page.parts if refs.count(ref) > 1]  # KiCad's netlist takes them for one
         if drawing.clashes:
             notes.append(f"{page.id}: {drawing.clashes} text(s) touch something")
         write(files, folder / f"{page.id}.kicad_sch", book.detail(page, drawing))
@@ -1582,6 +1880,7 @@ def write_sheets(design: Design, book: Book, drawings: list, folder: Path, files
     project = json.loads(settings.read_text(encoding="utf-8")) if settings.is_file() else {}
     project.setdefault("schematic", {}).setdefault("drawing", {}).update(
         intersheets_ref_show=True, intersheets_ref_own_page=False, intersheets_ref_short=False, intersheets_ref_prefix="(", intersheets_ref_suffix=")")
+    deliver.show_wires(project)
     project["meta"] = {"filename": f"{design.name}.kicad_pro", "version": 3}
     project["sheets"] = [[book.root, "Root"]] + [[book.sheet_id[p.id], p.id] for p in book.pages]
     write(files, folder / f"{design.name}.kicad_pro", json.dumps(project, indent=2) + "\n")

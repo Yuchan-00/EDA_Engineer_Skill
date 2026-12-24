@@ -28,6 +28,7 @@ import argparse
 import importlib.util
 import itertools
 import json
+import math
 import ntpath
 import os
 import re
@@ -363,6 +364,36 @@ def heating(ir) -> list[str]:
     return lines
 
 
+def too_far(ir, load_footprint, functional, pads_bbox) -> list[str]:
+    """The parts farther from the pin that ``topology.pin_associations`` names for them than ai-eda aims at, in the words of its functional
+    placement: with places that the file fixes that does not run, and nothing else says it. ``functional``: ai-eda's module that measures;
+    a pad that it refuses, of a special shape or turned by another angle than a right one, counts with the box around it (``pads_bbox``)."""
+    parts, placed, lines = {part.ref: part for part in ir.components}, {place.component_ref: place for place in ir.pcb.placements}, []
+
+    def boxes(place, footprint, number: str) -> list:
+        return [pads_bbox(place, SimpleNamespace(lib_id=footprint.lib_id, pads=[pad])) for pad in footprint.pads if pad.number == number]
+
+    for entry in ir.topology.pin_associations if ir.topology is not None else ():
+        pins, limit = (entry.terminal, entry.ic_pin), functional.association_limit(entry)[0]
+        if all(pin.component_ref in placed for pin in pins):
+            one, two = ((placed[pin.component_ref], load_footprint(parts[pin.component_ref].footprint), pin.pin_number) for pin in pins)
+            try:
+                far, how = functional.connection_distance(*one, *two), ""
+            except functional.CompileError:
+                gaps = [math.hypot(max(a.x1 - b.x2, b.x1 - a.x2, 0), max(a.y1 - b.y2, b.y1 - a.y2, 0)) for a in boxes(*one) for b in boxes(*two)]
+                far, how = min(gaps, default=math.inf), ", by the boxes around the pads"
+            if far > limit + 1e-6:
+                lines.append(f"constraint not met: {entry.terminal.component_ref} {far:.3f} mm > {limit:g} mm ({entry.terminal}->{entry.ic_pin}{how})")
+    return lines
+
+
+def to_divide(ir, called: str, halves_of) -> SimpleNamespace:
+    """What the check of a blocks file wants to know of a design (`draw_schematic.Design`), before there is a schematic to read it from."""
+    parts = [part for part in ir.components if not part.board_only]
+    halves = halves_of({part.ref: ({pin.number for pin in part.pins}, f"{part.footprint.library}:{part.footprint.name}" if part.footprint else "") for part in parts})
+    return SimpleNamespace(name=called, parts=[ref for part in parts for ref in halves.get(part.ref, [part.ref])], nets=[net.name for net in ir.nets], halves=halves)
+
+
 def requirements_not_given(ir) -> list[str]:
     """The requirement ids the file names that no answer created: in the project's run they are typed with --answer."""
     named = [r for item in (*ir.components, *ir.nets) for r in item.serves_requirements]
@@ -613,10 +644,12 @@ def simulated(ir, outcome) -> tuple[list[str], list[str]]:
     return [f"SPICE {status}: {outcome.message}", *lines], [f"SPICE {status}"] * (status != "PASS")
 
 
-def laid_out(ir, outcomes: dict, place, opens: dict[str, str]) -> tuple[list[str], list[str]]:
+def laid_out(ir, outcomes: dict, place, opens: dict[str, str], far: list[str]) -> tuple[list[str], list[str]]:
     """The same of the board, of ERC, of DRC and of every check that FAILs."""
     latest, message = ir.validation.latest_by_check(), outcomes["PLACEMENT"].message
     notes = [note for note in placement_notes(message) if not any(f" {ref} mating direction" in note for ref in opens)]
+    said = {note.partition(" (")[0] for note in notes}
+    notes += [line for line in far if line.partition(" (")[0] not in said]
     lines = [f"PLACEMENT {line}" for line in (*(where_it_is(note, ir.pcb) for note in notes), *opens.values(), *unlabelled_pins(message, ir, place))]
     bad = ["answers not understood"] * any("not understood" in note for note in notes)
     if ir.pcb is not None and ir.pcb.outline is not None and ir.pcb.placements:
@@ -647,6 +680,7 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None, blocks
     from ai_eda.ir import CircuitIR
     from ai_eda.tools.kicad import KicadCli, KicadLibrary
     from ai_eda.tools.kicad.geometry import footprint_bbox, pad_copper_center, pads_bbox, to_board
+    from ai_eda.tools.placement import functional
     from ai_eda.tools.spice import NgspiceShared
     from ai_eda.workflow import Orchestrator, Stage
 
@@ -692,7 +726,7 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None, blocks
         if pictures is not None:  # a mistake in the blocks file is told now, not after the board
             import draw_schematic  # beside this file
 
-            circuit = SimpleNamespace(name=called, parts=[c.ref for c in ir.components if not c.board_only], nets=[net.name for net in ir.nets])
+            circuit = to_divide(ir, called, draw_schematic.halves_of)
             try:
                 blocks, _ = draw_schematic.choose(circuit, blocks, pictures)
                 if blocks is not None:
@@ -727,7 +761,7 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None, blocks
             tell(simulated(ir, outcomes["SPICE"]))
         built = ir.pcb is not None and ir.pcb.outline is not None and bool(ir.pcb.placements)
         opens, moved, area = openings(ir, library.load_footprint, footprint_bbox, pads_bbox, to_board) if built else ({}, {}, ())
-        tell(laid_out(ir, outcomes, pad_place, opens))
+        tell(laid_out(ir, outcomes, pad_place, opens, too_far(ir, library.load_footprint, functional, pads_bbox) if built else []))
         if pictures is not None:
             try:
                 if built:

@@ -115,7 +115,7 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
   only from the symbol on disk.
 - `domains`: `analog`, `digital`, `mixed_signal`, `power`, `rf`, `high_speed`, `sensor_interface`, `embedded`, `other`.
   Net `kind`: `signal` (default), `power`, `ground`, `analog`, `high_speed`, `rf`. Exactly one net is `ground`; every supply is
-  `power`, which the drawn sheets show as a symbol at its pins.
+  `power`, which the drawn sheets show as a symbol at its pins, or as a wire on the sheet it comes from.
 - The `value` of a connector says what is wired to it, `PUMP` or `12V IN`: the drawn sheets and the parts list show it.
 - An id (stimulus, analysis, expectation, element) is letters, digits and `_` only. Refs are annotated (`R1`, not `RX`)
   and unique.
@@ -134,7 +134,8 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
   schematic and the board (`multi-unit symbols are not supported yet`). Use one single part per channel
   (`Amplifier_Operational:MCP6001-OT`, twice, not `MCP6002`). `Device:R_Potentiometer_Dual` is refused too (`stub end of RV1.4
   coincides with ...`): for a stereo volume control take `Connector_Generic:Conn_02x03_Top_Bottom`, which has the same six pin
-  numbers, on the potentiometer's footprint, and say in a caption of the drawn sheet what it is.
+  numbers, on a footprint `Potentiometer_...` with `Dual` or `Double` in its name. The sheets for the user show such a part as the
+  two potentiometers it is, `RV1A` (1-2-3, wiper 2) and `RV1B` (4-5-6, wiper 5).
 - Every pin of every part shares a net with at least one other pin, an `input` pin with one that is no input; the file has
   no way to leave a pin open. A pin in no net FAILs the schematic, a net with one pin FAILs ERC (`Label connected to only
   one pin`). Lead an unused pin where its datasheet says (supply, ground), or to a 1-pin header
@@ -228,7 +229,9 @@ value used for op instead of transient time=0 value`). Without it an `op` uses t
 | `sffm` | params `vo` `va` `fc` `mdi` `fs` |
 
 Any stimulus may add the param `ac` (a magnitude, normally 1.0); an `ac` analysis needs at least one that has it. Give equal channels
-equal levels, there and in `tran`: the report draws their curves into one chart, where unequal ones look like a fault.
+equal levels, there and in `tran`: the report draws their curves into one chart, where unequal ones look like a fault. But let the
+second one start later (`td`) and bound its output before that by an expectation: with everything equal, left and right exchanged
+PASS every check (measured).
 
 | analysis `kind` | params |
 |---|---|
@@ -400,16 +403,17 @@ For a board with an IC, or a transistor that switches a coil:
   per part at an amplifier's input: `{"terminal": "C2.1", "ic_pin": "U1.5", "role": "supply decoupling", "rationale":
   "bypass of U1"}`. The two pins share a net, else the file is refused; a transistor's pin may stand as `ic_pin` too. The
   role sets the distance aimed at: 3 mm with `decoupling` or `supply` in it, 5 mm with `crystal`, `oscillator` or `clock`,
-  10 mm for any other. A `constraint not met` line names a distance that was missed.
+  10 mm for any other. A `constraint not met` line names a distance that was missed, wherever the places come from.
 - Give `--answer pcb.placement_policy=functional` to the pre-check and to the run that confirms the table: it uses these
   entries (measured: 4 to 5 mm instead of 60). The schematic stays the same, byte for byte (measured on two designs). A
   board of 4 cm2 or more gets four M3 mounting holes, also as H1 to H4 in the BOM: tell the user with the table. It can need
   more room than the default (measured: 31 x 26 mm against 27 x 15 mm): when the size matters, let the user choose.
-- Where a `constraint not met` line stays (measured: a bypass capacitor 10 mm from its IC, 3 mm aimed at), move that part in the
-  `board.json` of `--pictures`, which has the place of every part, and go on as under "Openings", step 1. Two parts that do not
-  fit are named with their outlines in mm (`fixed parts overlap`).
-- It places nothing beside `board.fixed` or `pack_regions` (the user gave a connector's place): leave the answer out then, and
-  fix the IC and its bypass capacitors there as well.
+- Where a `constraint not met` line stays by more than a few tenths of a mm (measured: a bypass capacitor 10 mm from its IC, 3 mm
+  aimed at), move that part in the `board.json` of `--pictures`, which has the place of every part, and go on as under
+  "Openings", steps 1 and 2 (the four holes are gone then), until the line is gone. Two parts that do not fit are named with
+  their outlines in mm (`fixed parts overlap`).
+- The functional placement places nothing beside `board.fixed` or `pack_regions` (the user gave a connector's place): leave its
+  answer out then, and fix the IC and its bypass capacitors there as well.
 
 And for every board:
 
@@ -442,7 +446,8 @@ And for every board:
   never change the tool's schematic settings. The tool's default (or what the user chose) draws its own sheet; a file
   without the key keeps it. Only the user decides it. The A4 sheets the user gets are drawn from that one, whatever its style.
 - The board's size and fixed positions: `board` (outline, fixed parts, pack regions, silk texts) and `si` are optional.
-  State them only when the user gave the dimensions or the SI values, or for the three cases above (a missing label, a
-  connector that opens the wrong way, a board that cannot be routed in its own size). The board is FR-4: `pcb_material` belongs
-  to templates; beside a design file it changes nothing and FAILs the review (measured). Tell a user who needs another one so.
+  State them only when the user gave the dimensions or the SI values, or for the four cases above (a missing label, a
+  connector that opens the wrong way, a part too far from its IC, a board that cannot be routed in its own size). The board is
+  FR-4: `pcb_material` belongs to templates; beside a design file it changes nothing and FAILs the review (measured). Tell a
+  user who needs another one so.
 - The values in the table: once the user saw it, a changed value is a changed file, shown again before it counts.

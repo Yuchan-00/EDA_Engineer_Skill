@@ -93,7 +93,7 @@ TEXT: dict[str, dict[str, str]] = {
         "models": "계산에 쓴 모델 (설계에 적힌 설명)", "excluded": "계산에 넣지 않은 부품: {refs}.",
         "wave": "시뮬레이션 파형", "wave_cap": "해석 {a} — ngspice 결과 파일 {f} ({n}점{s})에서 그린 것. 그림은 값을 다시 계산하지 않습니다.", "wave_stride": ", {k}점 묶음마다 첫 점과 가장 낮은 점, 가장 높은 점만 표시", "wave_some": " 벡터 {m}개 중 {d}개만 그렸습니다.",
         "no_raw": "해석 {a}: 읽을 수 있는 결과 파일 {f}이(가) 없어 파형을 그리지 못했습니다. 시뮬레이션의 판정은 위 SPICE 단계의 상태를 보십시오.",
-        "op_note": "해석 {a}는 동작점(한 점) 해석이라 파형이 없습니다. 결과 파일 {f}의 값:", "vector": "벡터", "x_time": "시간 (s)", "x_freq": "주파수 (Hz)", "x_sweep": "스윕",
+        "op_note": "해석 {a}의 결과는 한 점이라 파형이 없습니다. 결과 파일 {f}의 값:", "op_some": " (벡터 {m}개 중 {d}개)", "vector": "벡터", "x_time": "시간", "x_freq": "주파수", "x_sweep": "스윕",
         "borrowed": "아래 그림은 파이프라인 보고서 {f}의 그림을 그대로 옮긴 것입니다(상세 보고서에도 같은 그림이 있습니다).", "net_chart": "넷별 동박 길이",
         "net_chart_cap": "넷별 동박 길이 (mm): IR에 기록된 트랙 조각 길이의 합, 긴 순서로 {k}개.",
         "stopped": "실행이 끝까지 가지 않았습니다", "left_out": "설계에서 뺀 요구사항 (사용자 결정)", "older": "마지막 실행보다 오래된 보고서(다시 만들지 않음)",
@@ -177,7 +177,7 @@ TEXT: dict[str, dict[str, str]] = {
         "models": "Models used (as the design describes them)", "excluded": "Parts left out of the calculation: {refs}.",
         "wave": "Simulation waveform", "wave_cap": "Analysis {a} — drawn from the ngspice result file {f} ({n} point(s){s}). The picture recomputes nothing.", "wave_stride": "; of every {k} points the first, the lowest and the highest are drawn", "wave_some": " {d} of {m} vectors are drawn.",
         "no_raw": "Analysis {a}: there is no readable result file {f}, so no waveform could be drawn. For the verdict see the status of the SPICE stage above.",
-        "op_note": "Analysis {a} is an operating point (one point), so it has no waveform. Values in the result file {f}:", "vector": "Vector", "x_time": "Time (s)", "x_freq": "Frequency (Hz)", "x_sweep": "Sweep",
+        "op_note": "Analysis {a} has a single point, so there is no waveform. Values in the result file {f}:", "op_some": " ({d} of {m} vectors)", "vector": "Vector", "x_time": "Time", "x_freq": "Frequency", "x_sweep": "Sweep",
         "borrowed": "The figures below are copied unchanged from the pipeline's report {f} (the detailed report holds the same figures).", "net_chart": "Copper length per net",
         "net_chart_cap": "Copper length per net (mm): the sum of the track segments recorded in the IR, the {k} longest.",
         "stopped": "The run did not finish", "left_out": "Left out of the design (the user's decision)", "older": "Report older than the last run (not rewritten)",
@@ -287,8 +287,11 @@ def load_json(path: Path) -> dict:
 
 
 def run(cmd: list[str], timeout: float = 300.0) -> tuple[int, str]:
+    env = None
+    if PRINT_FLAGS[0] in cmd and os.name != "nt" and len(os.environ.get("TMPDIR", "")) > 57 and os.access("/tmp", os.W_OK | os.X_OK):
+        env = {**os.environ, "TMPDIR": "/tmp"}  # Chromium keeps a file there and stops when the path of it is longer than 103 to 107 characters
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
     return done.returncode, done.stdout + done.stderr
@@ -437,6 +440,17 @@ def redraw(project: Path, blocks: Path | None, lang: str, folder: Path) -> tuple
     return made, ""
 
 
+def show_wires(settings: dict) -> bool:
+    """Gives KiCad's usual widths to the net classes of a project file that tell none for their wires, and says whether there were any:
+    KiCad draws no wire of such a class, and ai-eda writes one for a clearance above 0.2 mm."""
+    nets = settings.get("net_settings")
+    classes = nets.get("classes") if isinstance(nets, dict) else None
+    bare = [c for c in classes if isinstance(c, dict) and "wire_width" not in c] if isinstance(classes, list) else []
+    for c in bare:
+        c.update({"wire_width": 6, "bus_width": 12, **c})
+    return bool(bare)
+
+
 def draw(project: Path, name: str, out: Path, made: dict | None = None) -> dict[str, Path]:
     """SVG pictures of the schematic sheets and of the board (KiCad's own renderer); empty without kicad-cli or the files. ``made``: the
     schematic on A4 sheets, else the one sheet ai-eda drew is taken."""
@@ -449,7 +463,14 @@ def draw(project: Path, name: str, out: Path, made: dict | None = None) -> dict[
         return pictures
     folder.mkdir(parents=True, exist_ok=True)
     if sch.exists():
-        run([cli, "sch", "export", "svg", *([] if made else ["--exclude-drawing-sheet"]), "--no-background-color", "-o", str(folder), str(sch)])
+        with tempfile.TemporaryDirectory(dir=str(folder)) as scratch:
+            settings = {} if made else load_json(sch.with_suffix(".kicad_pro"))
+            if show_wires(settings):  # in a copy: the checked files stay as they are
+                for sheet in project.glob("*.kicad_sch"):
+                    shutil.copy(sheet, scratch)
+                sch = Path(scratch) / sch.name
+                sch.with_suffix(".kicad_pro").write_text(json.dumps(settings), encoding="utf-8")
+            run([cli, "sch", "export", "svg", *([] if made else ["--exclude-drawing-sheet"]), "--no-background-color", "-o", str(folder), str(sch)])
         sheets = [folder / f"{name}.svg", *(folder / f"{name}-{stem}.svg" for stem, _ in made["sheets"][1:])] if made else sorted(folder.glob("*.svg"))
         for i, sheet in enumerate(sheets):
             if sheet.is_file():
@@ -468,8 +489,9 @@ def draw(project: Path, name: str, out: Path, made: dict | None = None) -> dict[
 def read_raw(path: Path) -> dict | None:
     """An ngspice rawfile (ASCII or binary) as ``{"plot", "names", "rows"}``; ``None`` when it is not one.
 
-    ``rows`` holds one list of floats per point, in the order of ``names`` (lower case, as ngspice writes them). A
-    complex analysis (ac) gives the magnitude of every vector and the real part of the sweep variable.
+    ``rows`` holds one list of floats per point, in the order of ``names`` (lower case, as ngspice writes them); ``units`` is what each of
+    them is measured in, empty where ngspice's own word for it is none of UNITS. A complex analysis (ac) gives the magnitude of every vector
+    and the real part of the sweep variable.
     """
     try:
         data = path.read_bytes()
@@ -490,7 +512,8 @@ def read_raw(path: Path) -> dict | None:
     except ValueError:
         return None
     is_complex = "complex" in field("Flags").lower()
-    names = [m.group(1).lower() for m in re.finditer(r"^[ \t]+\d+[ \t]+(\S+)[ \t]+\S+", head, re.M)]
+    listed = re.findall(r"^[ \t]+\d+[ \t]+(\S+)[ \t]+(\S+)", head, re.M)
+    names, units = [name.lower() for name, _ in listed], [UNITS.get(kind.lower(), "") for _, kind in listed]
     if len(names) != nvars or nvars < 1 or npoints < 1:
         return None
     body = data[cut + len(marker):]
@@ -511,7 +534,7 @@ def read_raw(path: Path) -> dict | None:
     if len(numbers) != npoints * nvars:
         return None
     rows = [[(numbers[r * nvars + c].real if c == 0 else abs(numbers[r * nvars + c])) if is_complex else numbers[r * nvars + c] for c in range(nvars)] for r in range(npoints)]
-    return {"plot": field("Plotname"), "names": names, "rows": rows, "complex": is_complex}
+    return {"plot": field("Plotname"), "names": names, "units": units, "rows": rows, "complex": is_complex}
 
 
 def raw_name(vector: str, names: list[str]) -> str | None:
@@ -522,6 +545,10 @@ def raw_name(vector: str, names: list[str]) -> str | None:
     return next((c for c in candidates if c in names), None)
 
 
+#: what ngspice calls a vector's kind in a rawfile, and its unit
+UNITS = {"voltage": "V", "current": "A", "power": "W", "frequency": "Hz", "time": "s"}
+#: a node or a device inside a subcircuit, such as v(xu1.5) or i(b.xu1.bah), unless a net of the design has that name
+INNER = re.compile(r"(?:[vi]\()?@?(?:[a-z]\.)?x\w*\.")
 WAVE_COLORS = ("#2a78d6", "#eb6834", "#1baf7a", "#9b59b6", "#c9a200", "#555555")
 
 
@@ -545,17 +572,23 @@ def decade_ticks(low: float, high: float) -> list[float]:
 def with_prefix(value: float, unit: str, step: float = 0.0, digits: int = 4) -> str:
     """A number as a person writes it: 0.012 A is 12 mA. With as many digits as it takes to tell it from the next one on an axis, ``step`` away."""
     power = 0
-    if value and unit and 1e-15 <= abs(value) < 1e12:
-        power = math.floor(math.log10(abs(value)) / 3 + 1e-9)
     if value and step:
         digits = max(digits, math.floor(math.log10(abs(value)) + 1e-9) - math.floor(math.log10(step) + 1e-9) + 1)
+    value = float(f"{value:.{digits}g}")  # rounded first: 0.9999998 V is 1 V and not 1000 mV
+    if value and unit and 1e-15 <= abs(value) < 1e12:
+        power = min(3, math.floor(math.log10(abs(value)) / 3 + 1e-9))
     return f"{value / 1000 ** power:.{digits}g} {'fpnµm kMG'[power + 5].strip()}{unit}".strip()
+
+
+def tick_names(places: list[float], unit: str) -> list[str]:
+    """What stands beside the lines of an axis: every number with the digits that tell it from its neighbours."""
+    return [with_prefix(place, unit, min((abs(place - other) for other in places if other != place), default=0.0)) for place in places]
 
 
 def waveform_svg(title: str, x_label: str, xs: list[float], series: list[tuple[str, list[float]]], log_x: bool, units: tuple[str, str] = ("", "")) -> str:
     """A line chart of ``series`` over ``xs`` as an SVG element (axes with round numbers in the ``units`` of x and y, a legend); no smoothing,
     no fitting."""
-    w, h, left, right, top, bottom = 680.0, 300.0, 64.0, 24.0, 44.0, 40.0
+    w, h, bottom = 680.0, 300.0, 40.0
     log_x = log_x and sum(1 for x in xs if x > 0) >= 2  # nothing to place on a logarithmic axis: a linear one
     if log_x:
         keep = [i for i, x in enumerate(xs) if x > 0]
@@ -563,27 +596,40 @@ def waveform_svg(title: str, x_label: str, xs: list[float], series: list[tuple[s
     x0, x1 = min(xs), max(xs)
     values = [y for _, ys in series for y in ys if math.isfinite(y)]
     y0, y1 = (min(values), max(values)) if values else (0.0, 1.0)
-    if y1 == y0:
-        y0, y1 = y0 - (abs(y0) or 1.0) * 0.05, y1 + (abs(y1) or 1.0) * 0.05
+    least = 1e-15 if units[1] == "A" else 1e-12
+    if y1 - y0 <= max(least, 1e-6 * max(abs(y0), abs(y1))):  # steady but for the last digits of the solver: a flat line, not its rounding enlarged
+        middle = (y0 + y1) / 2
+        half = 0.05 * (abs(middle) if abs(middle) > least else 1.0)
+        y0, y1 = middle - half, middle + half
     pad = (y1 - y0) * 0.05
     y0, y1 = y0 - pad, y1 + pad
+    y_ticks, x_ticks = round_ticks(y0, y1), (decade_ticks if log_x else round_ticks)(x0, x1) if x1 > x0 else [x0]
+    y_names, x_names = tick_names(y_ticks, units[1]), tick_names([10 ** x for x in x_ticks] if log_x else x_ticks, units[0])
+    letter = 5.8  # the width of one of them, at most
+    left, right = max(64.0, 10 + letter * max(map(len, y_names))), max(24.0, 2 + letter / 2 * len(x_names[-1]))
+    marks, x, y = [], left, 32.0  # of the legend, with a second line for what the first has no room for
+    for name, _ in series:
+        if marks and x + 22 + letter * len(name) > w:
+            x, y = left, y + 13
+        marks.append((x, y))
+        x += max(110.0, 32 + letter * len(name))
+    top = y + 12
     sx = lambda x: left + (x - x0) / ((x1 - x0) or 1.0) * (w - left - right)  # noqa: E731
     sy = lambda y: h - bottom - (y - y0) / (y1 - y0) * (h - top - bottom)  # noqa: E731
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 {w:g} {h:g}" role="img" font-size="10" fill="#222"><title>{esc(title)}</title>',
            f'<rect x="{left}" y="{top}" width="{w - left - right}" height="{h - top - bottom}" fill="#fff" stroke="#999"/>']
-    y_ticks, x_ticks = round_ticks(y0, y1), (decade_ticks if log_x else round_ticks)(x0, x1) if x1 > x0 else [x0]
-    for yv in y_ticks:
+    for yv, name in zip(y_ticks, y_names):
         out.append(f'<line x1="{left}" x2="{w - right}" y1="{sy(yv):.1f}" y2="{sy(yv):.1f}" stroke="{"#e3e3e3" if yv else "#999"}"/>'
-                   f'<text x="{left - 5}" y="{sy(yv) + 3:.1f}" text-anchor="end">{esc(with_prefix(yv, units[1], y_ticks[1] - y_ticks[0]))}</text>')
-    for xv in x_ticks:
-        name = with_prefix(10 ** xv, units[0]) if log_x else with_prefix(xv, units[0], x_ticks[-1] - x_ticks[-2] if x1 > x0 else 0)
+                   f'<text x="{left - 5}" y="{sy(yv) + 3:.1f}" text-anchor="end">{esc(name)}</text>')
+    for xv, name in zip(x_ticks, x_names):
         out.append(f'<line x1="{sx(xv):.1f}" x2="{sx(xv):.1f}" y1="{top}" y2="{h - bottom}" stroke="#e3e3e3"/><text x="{sx(xv):.1f}" y="{h - bottom + 14}" text-anchor="middle">{esc(name)}</text>')
     out.append(f'<text x="{(left + w - right) / 2:.1f}" y="{h - 6}" text-anchor="middle">{esc(x_label)}</text><text x="{left}" y="16" font-size="12" font-weight="600">{esc(title)}</text>')
     for i, (name, ys) in enumerate(series):
         color = WAVE_COLORS[i % len(WAVE_COLORS)]
         points = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys) if math.isfinite(y))
         out.append(f'<polyline fill="none" stroke="{color}" stroke-width="1.3" points="{points}"/>')
-        out.append(f'<line x1="{left + 110 * i}" x2="{left + 110 * i + 16}" y1="32" y2="32" stroke="{color}" stroke-width="2"/><text x="{left + 110 * i + 20}" y="35">{esc(name)}</text>')
+        x, y = marks[i]
+        out.append(f'<line x1="{x:g}" x2="{x + 16:g}" y1="{y:g}" y2="{y:g}" stroke="{color}" stroke-width="2"/><text x="{x + 20:g}" y="{y + 3:g}">{esc(name)}</text>')
     out.append("</svg>")
     return "".join(out)
 
@@ -617,38 +663,46 @@ def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covere
             continue
         ident, kind = str(analysis["id"]), str(analysis.get("kind") or "")
         path = project / "spice" / ident / f"{name}.{kind}.raw"  # the folder is the analysis' id, the file its kind
-        loaded.append((ident, kind, path, read_raw(path)))
-    for ident, kind, path, raw in loaded:
+        params = analysis.get("params")
+        source = params.get("source") if isinstance(params, dict) else None
+        loaded.append((ident, kind, path, read_raw(path), str(source.get("value") or "") if isinstance(source, dict) else ""))
+    nets = {f"v({str(net.get('name')).lower()})" for net in ir.get("nets") or () if isinstance(net, dict)}
+
+    def inside(vector: str) -> bool:
+        return vector not in nets and bool(INNER.match(vector))
+
+    for ident, kind, path, raw, source in loaded:
         shown = path.relative_to(project).as_posix()
         if raw is None:
             parts.append(f'<p class="d-note">{esc(t["no_raw"].format(a=ident, f=shown))}</p>')
             continue
         if spice is not None and "sha256:" + file_sha256(path) not in of_run:
             parts.append(f'<p class="d-note">{esc(t["old_raw"].format(a=ident, f=shown))}</p>')
-        names, rows = raw["names"], raw["rows"]
-        if len(rows) < 2:  # an operating point: nothing to draw, the numbers themselves; what a solver leaves of zero, such as 1e-78 V, is zero
-            cells = [[key_cell(n), esc(with_prefix(v if abs(v) >= 1e-15 else 0.0, "A" if n.startswith("i(") or n.endswith("#branch") else "V", digits=6))]
-                     for n, v in list(zip(names, rows[0]))[:40]]
-            parts.append(f'<p class="small">{esc(t["op_note"].format(a=ident, f=shown))}</p>' + table([t["vector"], t["value"]], cells))
+        names, rows, unit_of = raw["names"], raw["rows"], dict(zip(raw["names"], raw["units"]))
+        judged = [n for n in dict.fromkeys(raw_name(v, names) for v in wanted.get(ident, [])) if n]
+        if len(rows) < 2:  # one point: nothing to draw, the numbers themselves; what a solver leaves of zero, such as 1e-78 V, is zero
+            value = dict(zip(names, rows[0]))
+            # where it was taken, what is judged, the nets, and last the insides of a model
+            listed = list(dict.fromkeys([*names[:kind != "op"], *judged, *sorted(names, key=inside)]))
+            cells = [[key_cell(f"|{n}|" if raw["complex"] and n != names[0] else n), esc(with_prefix(0.0 if abs(value[n]) < 1e-15 else value[n], unit_of[n], digits=6))] for n in listed[:40]]
+            parts.append(f'<p class="small">{esc(t["op_note"].format(a=ident, f=shown) + (t["op_some"].format(d=len(cells), m=len(listed)) if len(cells) < len(listed) else ""))}</p>'
+                         + table([t["vector"], t["value"]], cells))
             continue
         if any(re.search(rf"해석 {re.escape(ident)}(?: \(|$)", title) for title in covered):
             continue
-        picked = [n for n in dict.fromkeys(raw_name(v, names) for v in wanted.get(ident, [])) if n]
-        if not picked:  # no expectation names a drawable vector: the node voltages
-            picked = [n for n in names[1:] if n.startswith("v(")] or names[1:]
-        amperes = {n for n in picked if n.startswith("i(") or n.endswith("#branch")}
-        groups = [("V", [n for n in picked if n not in amperes][:len(WAVE_COLORS)]), ("A", [n for n in picked if n in amperes][:len(WAVE_COLORS)])]
+        picked = judged or [n for n in names[1:] if n.startswith("v(") and not inside(n)] or names[1:]  # none is judged: the node voltages
+        groups = [(unit, [n for n in picked if unit_of[n] == unit][:len(WAVE_COLORS)]) for unit in ("V", "A", *sorted({unit_of[n] for n in picked} - {"V", "A"}))]
         every, picked = len(picked), [n for _, group in groups for n in group]
         block = math.ceil(len(rows) / 1000)
         shown_rows = [rows[i] for i in drawn_points(rows, [names.index(n) for n in picked], block)]
         xs = [r[0] for r in shown_rows]
-        x_label, log_x = (t["x_freq"], True) if kind == "ac" else (t["x_time"], False) if kind == "tran" else (f'{t["x_sweep"]}: {names[0]}', False)
+        x_label, log_x = (t["x_freq"], True) if kind == "ac" else (t["x_time"], False) if kind == "tran" else (f'{t["x_sweep"]}: {source or names[0]}', False)
         caption = t["wave_cap"].format(a=ident, f=shown, n=len(rows), s=t["wave_stride"].format(k=block) if block > 1 else "") + (t["wave_some"].format(d=len(picked), m=every) if len(picked) < every else "")
         charts = ""
         for unit, group in groups:  # a current of milliamperes is a flat line on an axis of volts: a chart of its own
             if group:  # an ac vector is drawn as its magnitude
                 series = [(f"|{n}|" if raw["complex"] else n, [r[names.index(n)] for r in shown_rows]) for n in group]
-                charts += waveform_svg(f'{t["wave"]} — {ident} ({unit})', x_label, xs, series, log_x, ({"ac": "Hz", "tran": "s"}.get(kind) or {"v-sweep": "V", "i-sweep": "A"}.get(names[0], ""), unit))
+                charts += waveform_svg(f'{t["wave"]} — {ident}' + f" ({unit})" * bool(unit), x_label, xs, series, log_x, (raw["units"][0], unit))
         parts.append(f"<figure>{charts}<figcaption>{esc(caption)}</figcaption></figure>")
     return "".join(parts)
 
