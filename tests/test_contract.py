@@ -300,7 +300,7 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         fine_width, fine_gap = (number(rf'"{name}": ([\d.]+)', fine) for name in ("track_width_mm", "clearance_mm"))
         guide = " ".join(read(SKILL / "references" / "design-file.md").split())
         self.assertIn(f"Any two nets are {gap} mm apart ({fine_gap} mm on a board with a pad pitch below {pitch} mm)", guide)
-        precheck = script(PRECHECK)
+        precheck, deliver = script(PRECHECK), script(DELIVER)
         self.assertIn(f"Every track is {width} mm wide ({fine_width} mm on a board with such a pitch), supply and load tracks too, and the file cannot change it: "
                       f"good for about {precheck.carries(float(width)):.1f} A ({precheck.carries(float(fine_width)):.1f} A) at 10 degC rise. 3 A takes 1.4 mm, 5 A 2.8 mm", guide)
         self.assertIn(f"one of {width} mm has about {0.01724 / float(width) / 0.035:.1f} mohm per mm, so 0.5 A over 40 mm and back loses about 50 mV.", guide)  # copper: 0.01724 ohm mm2/m
@@ -309,7 +309,8 @@ class SkillMatchesTheReferenceSource(unittest.TestCase):
         report = read(SRC / "ai_eda" / "report" / "stages.py")
         k, exponent, area, rise, copper = (float(number(rf"^{name} = ([\d.]+)", report)) for name in ("IPC2221_K_OUTER", "IPC2221_DT_EXP", "IPC2221_AREA_EXP", "IPC2221_DELTA_T_C", "COPPER_THICKNESS_UM"))
         for mm, ampere in ((0.25, 0.8), (0.4, 1.2), (1.4, 3), (2.8, 5)):
-            self.assertAlmostEqual(precheck.carries(mm), k * rise ** exponent * (mm / 0.0254 * copper / 1000 / 0.0254) ** area, places=6)
+            for made in (precheck, deliver):  # each has the formula: neither needs the other to start
+                self.assertAlmostEqual(made.carries(mm), k * rise ** exponent * (mm / 0.0254 * copper / 1000 / 0.0254) ** area, places=6)
             self.assertTrue(ampere <= precheck.carries(mm) < 1.1 * ampere, mm)
         for page, words in (("SKILL.md", f"every net gets {gap} mm of space and tracks good for about 1.2 A."), ("references/design-file.md", f"it keeps {edge} mm, DRC asks 0.5 mm")):
             self.assertIn(words, " ".join(read(SKILL / page).split()))

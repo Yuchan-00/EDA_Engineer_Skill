@@ -22,9 +22,10 @@ ai-eda run ./hp/ir.json --design ./hp_design.json --answer confirm_design=yes --
   its name (`Japan`): it is stored and the run goes on, without a regulation list; tell the user.
 - The project's name (`ai-eda new hp`) is in ASCII letters, digits, `-` and `_`: `마이크앰프` and `kim's amp` FAIL the
   simulation (measured). The user's own words belong in the file's `title` and `topology.name`.
-- Every requirement the circuit serves is typed as an answer with its unit (`--answer highpass_cutoff="1 kHz"`); any
-  key works, and it becomes the requirement id `req.<key>`. Each one must be named in the `serves_requirements` of a
-  part or a net, spelled exactly, or the review FAILs; a misspelled id is not refused.
+- Every requirement the circuit serves is typed as an answer with its unit (`--answer highpass_cutoff="1 kHz"`), one that is no
+  single quantity in the user's words (`--answer adapter_plug="5.5 x 2.1 mm"`, `--answer soldering="by hand"`); any key works,
+  and it becomes the requirement id `req.<key>`. Each one must be named in the `serves_requirements` of a part or a net, spelled
+  exactly, or the review FAILs; a misspelled id is not refused.
 - A typed requirement keeps its first value: write one in words in the language of the reports. To correct one before the
   confirmation: `--answer leave_out=<key>` in one run, the new value in the next (both in one run do not work).
 - Give `--design` with the same file on the run that shows the table and on the run that confirms it. Without it the
@@ -65,8 +66,10 @@ background. `--answer pcb.routing=skip` leaves the tracks out for a first look (
 - It is your preparation, not a result of the project: what you report comes from `ai-eda run`. The board it draws is the
   one the confirming run builds (measured: the same positions and tracks), given the same file and `pcb.*` answers.
 - `--pictures DIR` writes the schematic as the user gets it, on A4 sheets (`schematic.pdf`, and for you `sheet01_*.png` ..., which
-  need a Chromium-family browser), `board_top.png`, `board_bottom.png` and `board.json` (the placement, for "Openings" below).
-  Look at the pictures. `--blocks FILE.json` divides the sheets into blocks (SKILL.md, step 3).
+  need a Chromium-family browser), `board_top.png`, `board_bottom.png`, `board.json` (the placement, for "Openings" below) and
+  `trial.kicad_pcb` (the board as a KiCad project, to try a change on in a copy, for the next run writes it anew; never a file to
+  order). Look at the pictures.
+  `--blocks FILE.json` divides the sheets into blocks (SKILL.md, step 3).
 - Exit 3: it could not run here (it says why; `--python` names the Python that has `ai_eda`). Then go through every rule
   below by hand: the table says "can be built as written" even when the simulation will FAIL.
 
@@ -174,6 +177,10 @@ capability file. Without `kicad-cli`: review 6 PASS / 8 NOT_VERIFIED.
   ideal stimulus or a simulation-only element stands in ("Stimuli" below). A resistor or capacitor on a net that otherwise only
   such parts touch (a boot, crystal or reference capacitor) is excluded with it: simulated, it has no DC path, and the whole
   analysis fails with `singular matrix: check node boot` (measured).
+- An IC without a model whose switching has to be judged (a timer, a comparator) gets a small subcircuit of your own, named as
+  generic like the others. Let it switch smoothly: `0.5 + 0.5*tanh(200*V(a,b))` with an RC of some 100 ns behind it, and 10 pF
+  at its inputs. With `? :` or a gain of 1000 a 555 with a comparator stopped at `Timestep too small`; a gain of 200 alone or
+  the 10 pF alone let it run to the end (measured).
 
 ## Pin order: `spice.pin_order`
 
@@ -331,7 +338,7 @@ An expectation: `id`, `analysis_id`, `vector`, `reduce`, `nominal`, and `tol_abs
   gave and which you chose.
 - Verify what the device must do, not only the nominal case ("Think about the device first" in SKILL.md): another
   stimulus or analysis for each core expectation of the device, whether or not the user spelled it out (several keys
-  at once, an empty and a full battery, the coil switching off).
+  at once, an empty and a full battery, the coil switching off, a short at the output).
 - Everything runs at nominal values and one temperature: no tolerance corners, no heating. A track has no resistance in it: one of
   0.4 mm has about 1.2 mohm per mm, so 0.5 A over 40 mm and back loses about 50 mV. Leave that margin at a limit.
 
@@ -350,7 +357,9 @@ socket's face: that is a change after the last run (below). Tell the user with t
   propose a certified module outside it (a mains adapter, a relay module).
 - **Current.** Every track is 0.4 mm wide (0.25 mm on a board with such a pitch), supply and load tracks too, and the file
   cannot change it: good for about 1.2 A (0.9 A) at 10 degC rise. 3 A takes 1.4 mm, 5 A 2.8 mm (IPC-2221, outer layer, 35 um
-  copper). Above it, tell the user which nets to widen.
+  copper). The short way out of a pad with a pitch of 0.4 mm can be narrower still. Above these currents, tell the user which nets
+  to widen, and try the wide copper (below) on a copy of `trial.kicad_pcb` before the table is confirmed: the parts cannot move
+  afterwards.
 - **Heat.** A linear regulator turns (Vin - Vout) x I into heat: 5 V to 3.3 V at 0.5 A is 0.85 W. Multiply by the thermal
   resistance of its package: the datasheet's, or a typical one, said as an estimate (without copper area or heat sink: SOT-23 200
   to 300 K/W, SOT-223 about 110, upright TO-220 50 to 65). Those 0.85 W heat a SOT-223 by 94 K, in a room of 40 degC above the
@@ -389,9 +398,22 @@ would undo it. The user makes it in KiCad, or you do when they want it (all meas
 - The edge is the rectangle on `Edge.Cuts` in that file. At a socket's face DRC then warns of `silk_edge_clearance`: the maker cuts
   the socket's printed outline off there, which harms nothing. Say so, and leave the footprint as it is.
 - A screw hole is KiCad's footprint `MountingHole_3.2mm_M3` with `(attr board_only exclude_from_pos_files exclude_from_bom)`, clear
-  of parts, tracks and the texts the tool printed.
-- A ground area is a `(zone ...)` of the net `GND` on `B.Cu`, 0.6 mm inside the edge, which the DRC command fills and saves with
-  `--refill-zones --save-board`.
+  of parts, tracks and the texts the tool printed: 3.5 mm around its middle for the screw's head. DRC names a text that the hole
+  cuts, none that the head covers: move that text.
+- A ground area is a zone of the net `GND` on `B.Cu`, 0.6 mm inside the edge, which the DRC command fills and saves with
+  `--refill-zones --save-board`. Before the file's last `)`: `(zone (net "GND") (layer "B.Cu") (hatch edge 0.5) (connect_pads
+  (clearance 0.3)) (min_thickness 0.4) (fill yes (thermal_gap 0.4) (thermal_bridge_width 1.2)) (polygon (pts (xy 0.6 0.6) ...)))`.
+- Copper for a large current is such a zone per net on `F.Cu`, over the pads the current passes, with the net's name as those pads
+  have it in that file (`/input-switch-output/FUSED`), `(priority 5)`, `(connect_pads yes (clearance 0.3))` and `(min_thickness
+  2.5)`: KiCad fills nothing narrower. 2.5 mm are good for 4.6 A (on 70 um copper 7.7 A), and more does not pass between the pins
+  of a TO-220. The current comes back through `GND`: ground areas on both layers.
+  The tracks stay, so DRC does not say where such an area is broken: a thin track still joins its halves (measured). Run it on two
+  copies, one without any `(segment ...)`, `(arc ...)` and `(via ...)` of these nets, one without those of `GND`, whose areas have
+  the pads and the 2.5 mm of the others there; in one copy without both, a break by a track of `GND` does not show. It is named
+  under `unconnected_items`, between two pads of that current or between a zone and itself (the pads of small parts may stand
+  there). Mostly a track of another net cuts the zone: lead the polygon around it or, if it is one of `GND`, take it out.
+- DRC says `starved_thermal` at a pad that hangs on a ground area by nothing but its spokes: where only this one pad of `GND`
+  reaches that layer, or where the track that held it was taken out. A short track from it into that area holds it (measured).
 
 Then run there `kicad-cli pcb drc --severity-all --schematic-parity`, `kicad-cli pcb export gerbers` with the layers of the folder
 `gerber/` and `kicad-cli pcb export drill`. Give these files as an edit that ai-eda has not judged, and say that they are the ones
@@ -437,8 +459,9 @@ And for every board:
    window of 0.2 V with a resistor 20 times too large (measured), the current through it does not.
 4. Every typed requirement is served by the parts that really decide it.
 5. Every generic model is named as one, in the file and to the user, with what it cannot show.
-6. No dangerous voltage on the board; the user knows which tracks carry more than they are good for, how hot a regulator gets, and
-   what the board does not have: a fuse, a protection against a reversed supply or a shorted output.
+6. No dangerous voltage on the board; the user knows which tracks carry more than they are good for, how hot a regulator gets,
+   what the board does not have (a fuse, a protection against a reversed supply or a shorted output) and what happens then: the
+   fuse blows, the transistor dies.
 
 ## What you do not change
 

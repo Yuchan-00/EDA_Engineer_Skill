@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -36,10 +37,14 @@ PASSIVE = "passive"
 #: library:name -> (pins as (number, type, x, y, angle), what is drawn); as in KiCad's libraries: mm, y upwards, the angle leads into the body
 SYMBOLS = {
     "Device:R": ([("1", PASSIVE, 0, 3.81, 270), ("2", PASSIVE, 0, -3.81, 90)], "(rectangle (start -1.016 -2.54) (end 1.016 2.54) STYLE)"),
+    "Device:Varistor": ([("1", PASSIVE, 0, 3.81, 270), ("2", PASSIVE, 0, -3.81, 90)], "(rectangle (start -1.016 -2.54) (end 1.016 2.54) STYLE)"),
     "Device:C": ([("1", PASSIVE, 0, 3.81, 270), ("2", PASSIVE, 0, -3.81, 90)], "(polyline (pts (xy -2.032 -0.762) (xy 2.032 -0.762)) STYLE) (polyline (pts (xy -2.032 0.762) (xy 2.032 0.762)) STYLE)"),
     "Device:LED": ([("1", PASSIVE, -3.81, 0, 0), ("2", PASSIVE, 3.81, 0, 180)], "(polyline (pts (xy -1.27 -1.27) (xy -1.27 1.27) (xy 1.27 0)) STYLE)"),
     "Device:D_Schottky": ([("1", PASSIVE, -3.81, 0, 0, "K"), ("2", PASSIVE, 3.81, 0, 180, "A")], "(polyline (pts (xy -1.27 -1.27) (xy -1.27 1.27) (xy 1.27 0)) STYLE)"),
     "Relay:SPST": ([("5", PASSIVE, -5.08, 7.62, 270), ("2", PASSIVE, -5.08, -7.62, 90), ("3", PASSIVE, 5.08, 7.62, 270), ("1", PASSIVE, 5.08, -7.62, 90)], "(rectangle (start -7.62 5.08) (end 7.62 -5.08) STYLE)"),
+    "Converter_DCDC:MODULE": ([("5", PASSIVE, -5.08, 7.62, 270), ("2", PASSIVE, -5.08, -7.62, 90), ("3", PASSIVE, 5.08, 7.62, 270), ("1", PASSIVE, 5.08, -7.62, 90)], "(rectangle (start -7.62 5.08) (end 7.62 -5.08) STYLE)"),
+    "Converter_ACDC:HLK": ([("1", "power_in", -7.62, 2.54, 0, "AC/L"), ("2", "power_in", -7.62, -2.54, 0, "AC/N"), ("4", "power_out", 7.62, 2.54, 180, "+Vout"), ("3", "power_out", 7.62, -2.54, 180, "-Vout")],
+                           "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
     "Device:Battery_Cell": ([("1", PASSIVE, 0, 5.08, 270, "+"), ("2", PASSIVE, 0, -2.54, 90, "-")], "(rectangle (start -2.286 1.778) (end 2.286 1.524) STYLE)"),
     "Relay:SPDT": ([("A1", PASSIVE, -5.08, 7.62, 270), ("A2", PASSIVE, -5.08, -7.62, 90), ("11", PASSIVE, 5.08, 7.62, 270), ("12", PASSIVE, 2.54, -7.62, 90), ("14", PASSIVE, 7.62, -7.62, 90)],
                    "(rectangle (start -7.62 5.08) (end 10.16 -5.08) STYLE)"),
@@ -57,14 +62,29 @@ SYMBOLS = {
     "Regulator_Linear:REG": ([("1", "power_in", -7.62, 0, 0), ("2", "power_in", 0, -7.62, 90), ("3", "power_out", 7.62, 0, 180)], "(rectangle (start -5.08 -5.08) (end 5.08 1.905) STYLE)"),
     "Amplifier_Operational:OPAMP": ([("1", "input", -7.62, 2.54, 0), ("2", "input", -7.62, -2.54, 0), ("3", "output", 7.62, 0, 180), ("4", "power_in", -2.54, -7.62, 90),
                                      ("5", "power_in", -2.54, 7.62, 270)], "(polyline (pts (xy 5.08 0) (xy -5.08 5.08) (xy -5.08 -5.08) (xy 5.08 0)) STYLE)"),
+    "Comparator:OPEN": ([("1", "input", -7.62, 2.54, 0), ("2", "input", -7.62, -2.54, 0), ("3", "open_collector", 7.62, 0, 180), ("4", "power_in", -2.54, -7.62, 90),
+                         ("5", "power_in", -2.54, 7.62, 270)], "(polyline (pts (xy 5.08 0) (xy -5.08 5.08) (xy -5.08 -5.08) (xy 5.08 0)) STYLE)"),
     "Logic:GATE": ([("1", "input", -7.62, 0, 0), ("2", "input", 2.54, 7.62, 270), ("3", "output", 7.62, 0, 180), ("4", "power_in", -2.54, 7.62, 270), ("5", "power_in", -2.54, -7.62, 90)],
                    "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
     "MCU_Module:NANO": ([("30", "power_in", -7.62, 2.54, 0, "VIN"), ("27", "power_out", -7.62, 0, 0, "+5V"), ("17", "power_out", 7.62, 2.54, 180, "3V3"), ("4", "power_in", 0, -7.62, 90, "GND"), ("5", "bidirectional", 7.62, 0, 180, "D2")],
                         "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
     "MCU_Module:FEATHER": ([("1", "power_in", -7.62, 2.54, 0, "USB"), ("2", "power_in", -7.62, 0, 0, "3V3"), ("3", "power_in", 0, -7.62, 90, "GND"), ("4", "bidirectional", 7.62, 0, 180, "D2")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "MCU_Module:CELL_BOARD": ([("1", "power_in", -7.62, 2.54, 0, "VIN"), ("2", "power_in", -7.62, 0, 0, "VBAT"), ("3", "power_out", 7.62, 2.54, 180, "3V3"), ("4", "power_in", 0, -7.62, 90, "GND"), ("5", "bidirectional", 7.62, 0, 180, "D2")],
+                              "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
     "Interface_USB:BRIDGE": ([("1", "power_in", -2.54, 7.62, 270, "VCC"), ("2", "power_out", 2.54, 7.62, 270, "V3"), ("3", "power_in", 0, -7.62, 90, "GND"), ("4", "bidirectional", -7.62, 0, 0, "UD+"), ("5", "output", 7.62, 0, 180, "TXD")],
                              "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
     "Connector:USB_B": ([("1", "power_out", 7.62, 2.54, 180, "VBUS"), ("2", "bidirectional", 7.62, 0, 180, "D+"), ("3", "power_out", 0, -7.62, 90, "GND")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Device:Solar_Cell": ([("1", PASSIVE, 0, 5.08, 270, "+"), ("2", PASSIVE, 0, -2.54, 90, "-")], "(rectangle (start -2.286 1.778) (end 2.286 1.524) STYLE)"),
+    "Connector:Barrel_Jack_Switch": ([("1", PASSIVE, 7.62, 2.54, 180, ""), ("2", PASSIVE, 7.62, -2.54, 180, ""), ("3", PASSIVE, 7.62, 0, 180, "")], "(rectangle (start -5.08 3.81) (end 5.08 -3.81) STYLE)"),
+    "Connector:Raspberry_Pi": ([("2", "power_out", -5.08, 7.62, 270, "5V"), ("3", "bidirectional", 7.62, 0, 180, "SDA"), ("5", "bidirectional", 7.62, -2.54, 180, "SCL"), ("6", "power_in", 0, -7.62, 90, "GND")],
+                               "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Battery_Management:CHARGER": ([("1", "power_in", -7.62, 0, 0, "VIN"), ("2", "power_in", 0, -7.62, 90, "GND"), ("3", "input", 7.62, 0, 180, "BAT")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Power_Management:LOAD": ([("1", "power_in", -7.62, 0, 0, "IN"), ("2", "power_in", 0, -7.62, 90, "GND"), ("3", PASSIVE, 7.62, 0, 180, "OUT"), ("4", "input", -7.62, 2.54, 0, "ON")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Test:TWO_SUPPLIES": ([("1", "power_in", -2.54, 7.62, 270, "VCC"), ("2", "power_in", 2.54, 7.62, 270, "VDD"), ("3", "power_in", 0, -7.62, 90, "GND"), ("4", "bidirectional", -7.62, 0, 0, "A"), ("5", "output", 7.62, 0, 180, "B")],
+                          "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
+    "Sensor_Current:HALL": ([("1", PASSIVE, -10.16, 5.08, 0, "IP+"), ("2", PASSIVE, -10.16, 2.54, 0, "IP+"), ("3", PASSIVE, -10.16, -2.54, 0, "IP-"), ("4", PASSIVE, -10.16, -5.08, 0, "IP-"), ("5", "power_in", 0, -10.16, 90, "GND"),
+                             ("7", "output", 10.16, 0, 180, "VIOUT"), ("8", "power_in", 0, 10.16, 270, "VCC")], "(rectangle (start -7.62 7.62) (end 7.62 -7.62) STYLE)"),
+    "Filter:EMI": ([("1", PASSIVE, -5.08, 2.54, 0, ""), ("2", PASSIVE, 5.08, 2.54, 180, ""), ("3", PASSIVE, -5.08, -2.54, 0, ""), ("4", PASSIVE, 5.08, -2.54, 180, "")], "(rectangle (start -2.54 3.81) (end 2.54 -3.81) STYLE)"),
     "Power_Management:SMART": ([("1", "power_in", 0, 7.62, 270, "Vbb"), ("2", "power_out", 7.62, 0, 180, "OUT"), ("3", "input", -7.62, 0, 0, "IN")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)"),
     **{f"Connector_Generic:Conn_01x{n:02d}": ([(str(i + 1), PASSIVE, -5.08, -2.54 * i, 0) for i in range(n)], f"(rectangle (start -1.27 1.27) (end 1.27 {1.27 - 2.54 * n:.2f}) STYLE)") for n in (1, 2, 3, 5)},
     "Connector_Generic:Conn_02x03_Top_Bottom": ([(str(i + 1), PASSIVE, (-5.08, 7.62)[i // 3], 2.54 - 2.54 * (i % 3), 180 * (i // 3)) for i in range(6)], "(rectangle (start -1.27 3.81) (end 3.81 -3.81) STYLE)"),
@@ -140,7 +160,7 @@ def device_library() -> str:
 
 
 def kind_of(net: str) -> str:
-    return "ground" if net.startswith("GND") else "power" if net == "VIN" or net[0] in "+-" else "signal"
+    return "ground" if net.startswith("GND") else "power" if net in ("VIN", "VBUS") or net[0] in "+-" else "signal"
 
 
 def make_project(folder: Path, parts: dict, name: str = "demo", library: Path | None = None, feet: dict | None = None) -> Path:
@@ -535,6 +555,11 @@ class Sheets(DrawTest):
         self.assertEqual((block.get("in"), block.get("out")), (["9 V BATTERY (J1)"], None))
         text = made["main"].read_text(encoding="utf-8")
         self.assertIn("circuit on page 2", text)
+        plug, two = "Connector_Generic:Conn_01x02", "Device:R"
+        parts = {"J1": (plug, "5 V", ["+5V", "GND"]), "U1": ("Regulator_Linear:REG", "REG", ["+5V", "GND", "+BAT"]), "J2": (plug, "2S LIPO", ["+BAT", "GND"]), "J3": (plug, "PUMP", ["+BAT", "-PUMP"]),
+                 "Q1": ("Transistor_FET:Q_NMOS", "FET", ["ON", "-PUMP", "GND"]), "R1": (two, "10k", ["ON", "GND"]), "J4": (plug, "KEY", ["ON", "GND"])}
+        plan = draw.own_plan(draw.read_design(make_project(self.tmp, parts, "charged")))  # a battery that a charger feeds, and the lower end of a pump
+        self.assertEqual([sorted(sum((getattr(b, side) for b in plan.blocks), [])) for side in ("inputs", "outputs")], [["2S LIPO (J2)", "5 V (J1)", "KEY (J4)"], ["PUMP (J3)"]])
         self.assertNotIn("global labels", text)  # there are none on one sheet
 
     def test_the_words_the_script_adds_follow_the_blocks_file_or_the_option(self) -> None:
@@ -636,9 +661,11 @@ class Sheets(DrawTest):
         relay = {"J1": (plug, "12 V", ["+12V", "GND"]), "J2": (plug, "24 V", ["+24V", "GND"]), "F1": ("Device:R", "5 A", ["+24V", "FUSED"]), "K1": ("Relay:SPST", "RELAY", ["+12V", "COIL", "FUSED", "+LOAD"]),
                  "D1": (diode, "1N4148", ["+12V", "COIL"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["IN", "COIL", "GND"]), "J3": (plug, "SWITCH", ["IN", "GND"]), "J4": (plug, "LOAD", ["+LOAD", "GND"])}
         ends = {"J3": ["Switch (J3)"], "J4": ["Load (J4)"]}
-        for parts, words, expected in ((either, {}, {"+5V": ("J1", None), "+BAT": ("J2", None)}),
-                                       ({**either, "D2": ("Device:R", "0R", ["+BAT", "+VSYS"]), "D1": (diode, "SS14", ["+VSYS", "+5V"])}, {}, {"+5V": ("J1", None), "+BAT": ("J2", None), "+VSYS": ("D1", "+5V")}),
-                                       (relay, ends, {"+12V": ("J1", None), "+24V": ("J2", None), "+LOAD": ("K1", "+24V")})):
+        in_turn = {("one", "rest", True, False), ("two", "rest", True, False)}
+        for parts, words, expected, lines in ((either, {}, {"+5V": ("J1", None), "+BAT": ("J2", None)}, in_turn),
+                                       ({"J1": either["J1"], "J2": either["J2"], "R2": ("Device:R", "0R", ["+BAT", "+VSYS"]), "D1": (diode, "SS14", ["+VSYS", "+5V"]), "U1": ("Regulator_Linear:REG", "REG", ["+VSYS", "GND", "+3V3"])}, {},
+                                        {"+5V": ("J1", None), "+BAT": ("J2", None), "+VSYS": ("D1", "+5V")}, {("one", "rest", True, False), ("rest", "two", True, True)}),  # it charges the cell too
+                                       (relay, ends, {"+12V": ("J1", None), "+24V": ("J2", None), "+LOAD": ("K1", "+24V")}, in_turn)):
             with self.subTest(sorted(expected)), tempfile.TemporaryDirectory() as folder:
                 design = draw.read_design(make_project(Path(folder), parts))
                 blocks = [{"id": "one", "title": "One", "in": ["First (J1)"], "parts": ["J1"]}, {"id": "two", "title": "Two", "in": ["Second (J2)"], "parts": ["J2"]},
@@ -646,7 +673,7 @@ class Sheets(DrawTest):
                 plan = draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Two supplies", "blocks": blocks, "pages": "each"}), design)
                 fed = draw.feeders(design, plan)
                 self.assertEqual({net: fed.get(net) for net in expected}, expected)
-                self.assertEqual({(b.source, *b.targets) for b in draw.Book(design, plan, "en").bundles()}, {("one", "rest"), ("two", "rest")})
+                self.assertEqual({(b.source, *b.targets, b.sure, b.both) for b in draw.Book(design, plan, "en").bundles()}, lines)
 
     def test_a_supply_comes_from_the_socket_the_battery_or_the_converter_and_from_no_gate_other_throw_or_load(self) -> None:
         two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
@@ -676,10 +703,13 @@ class Sheets(DrawTest):
             "a load cell and a radio called BT": (
                 {"J1": (two, "5 V", ["+5V", "GND"]), "F1": (coil, "1 A", ["+5V", "+5F"]), "J2": (five, "LOAD CELL", ["+5F", "A", "B", "X", "GND"]), "BT1": (chip, "RADIO", ["A", "B", "OUT", "+5F", "GND"]), "J3": (two, "LAMP", ["OUT", "GND"])},
                 "J1 J2", "J3", {"+5V": ("J1", None), "+5F": ("F1", "+5V")}),
-            "nothing tells what makes it": (
-                {"J2": (two, "5 V OUT", ["+5V", "GND"]), "J1": (two, "12 V", ["VIN", "GND"]), "PS1": ("Relay:SPST", "MODULE", ["VIN", "GND", "+5V", "GND"])}, "J1", "J2", {"VIN": ("J1", None), "+5V": None}),
+            "a module whose pins tell nothing, but nothing else could give it": (
+                {"J2": (two, "5 V OUT", ["+5V", "GND"]), "J1": (two, "12 V", ["VIN", "GND"]), "PS1": ("Converter_DCDC:MODULE", "MODULE", ["VIN", "GND", "+5V", "GND"])}, "J1", "J2", {"VIN": ("J1", None), "+5V": ("PS1", "VIN")}),
+            "two modules whose pins tell nothing": (
+                {"J2": (two, "5 V OUT", ["+5V", "GND"]), "J1": (two, "12 V", ["VIN", "GND"]), "PS1": ("Converter_DCDC:MODULE", "MODULE", ["VIN", "GND", "+5V", "GND"]), "PS2": ("Converter_DCDC:MODULE", "MODULE", ["VIN", "GND", "+5V", "GND"])}, "J1", "J2",
+                {"VIN": ("J1", None), "+5V": None}),
         }
-        self.check_sources(cases, {"a cell takes over when the socket gives nothing": {"+5V"}, "one or the other by a switch": {"+5V"}, "a relay that changes to the reserve": {"+BAT"}, "nothing tells what makes it": {"+5V"}})
+        self.check_sources(cases, {"one or the other by a switch": {"+5V"}, "a relay that changes to the reserve": {"+BAT"}, "two modules whose pins tell nothing": {"+5V"}})
 
     def test_a_supply_is_followed_through_what_leads_it_and_not_through_what_measures_or_changes_it(self) -> None:
         one, two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (1, 2, 3, 5))
@@ -712,7 +742,14 @@ class Sheets(DrawTest):
                 {"J1": (two, "9 V", ["+9V", "GND"]), "J2": (two, "9 V", ["GND", "-9V"]), "SW1": ("Switch:SW_Slide_DPDT", "ON", ["+9V", "+SYS", "NC1", "-9V", "-SYS", "NC2"]), "R1": (coil, "1k", ["+SYS", "GND"]),
                  "R2": (coil, "1k", ["-SYS", "GND"])}, "J1 J2", "", {"+SYS": ("SW1", "+9V"), "-SYS": ("SW1", "-9V")}),
             "a cell with a sensor of its warmth that is charged as well": (
-                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (chip, "CHARGER", ["NTC", "+5V", "+BAT", "+5V", "GND"]), "J2": (three, "CELL", ["+BAT", "NTC", "GND"])}, "J1 J2", "J2", {"+5V": ("J1", None), "+BAT": ("J2", None)}),
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (chip, "CHARGER", ["NTC", "+5V", "+BAT", "+5V", "GND"]), "J2": (three, "CELL", ["+BAT", "NTC", "GND"])}, "J1 J2", "J2", {"+5V": ("J1", None), "+BAT": ("U1", "+5V")}),
+            "a resistor that charges a capacitor before the switch closes": (
+                {"J1": (two, "24 V", ["+24V", "GND"]), "R1": (coil, "100", ["+24V", "+VM"]), "SW1": ("Switch:SW_SPDT", "ON", ["+VM", "+24V", "NC1"]), "TH1": (coil, "10", ["+VM", "+VMF"]), "J2": (two, "MOTOR", ["+VMF", "GND"]),
+                 "K1": ("Relay:SPST", "RELAY", ["+VMF", "GND", "+VMF", "HOLD"]), "R2": (coil, "1k", ["HOLD", "GND"])},
+                "J1", "J2", {"+24V": ("J1", None), "+VM": ("SW1", "+24V"), "+VMF": ("TH1", "+VM")}),
+            "a plug for a transformer": (
+                {"J1": (two, "12 V AC", ["+ACA", "+ACB"]), "T1": ("Device:Transformer_1P_1S", "TRANSFORMER", ["+ACA", "+ACB", "SA", "SB"]), "D1": (diode, "1N4007", ["+17V", "SA"]), "D2": (diode, "1N4007", ["+17V", "SB"]),
+                 "J2": (two, "LAMP", ["+17V", "GND"])}, "J1", "J2", {"+ACA": ("J1", None), "+17V": ("D1", None)}),
             "a rectifier": (
                 {"J1": (two, "12 V AC", ["+ACA", "+ACB"]), "D1": ("Device:D_Bridge_+-AA", "BRIDGE", ["+17V", "GND", "+ACA", "+ACB"]), "C1": (cap, "1000u", ["+17V", "GND"]), "U1": (reg, "REG", ["+17V", "GND", "+12V"])},
                 "J1", "", {"+17V": ("D1", "+ACA"), "+12V": ("U1", "+17V")}),
@@ -726,8 +763,7 @@ class Sheets(DrawTest):
                 {"J1": (two, "CELL", ["+BAT", "GND"]), "U1": (three, "BOOST MODULE", ["+BAT", "GND", "+5V"]), "J2": (three, "SERVO", ["+5V", "PWM", "GND"]), "J3": (two, "PWM", ["PWM", "GND"])},
                 "J1 J3", "J2", {"+BAT": ("J1", None), "+5V": ("U1", "+BAT")}),
         }
-        self.check_sources(cases, {"a diode that holds a measured voltage below a supply": {"+3V3"},
-                                   "two diodes in one part, whose pins have no names": {"+AUX"}, "a relay with two pins on its common contact": {"+REST"}})
+        self.check_sources(cases, {"two diodes in one part, whose pins have no names": {"+AUX"}, "a relay with two pins on its common contact": {"+REST"}})
 
     def test_a_supply_has_an_arrow_only_from_the_block_that_feeds_it_for_certain(self) -> None:
         one, two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (1, 2, 3, 5))
@@ -764,7 +800,7 @@ class Sheets(DrawTest):
                 {"J1": (three, "MAIN", ["+5V", "A", "GND"]), "J2": (three, "SD", ["+5V", "A", "GND"]), "J3": (three, "GAUGE", ["+5V", "A", "GND"]), "J4": (three, "SCANNER", ["+5V", "A", "GND"])},
                 {"main": "J1 | Arduino (J1) | Arduino (J1)", "card": "J2 | SD card adapter (J2)", "gauge": "J3 | Battery gauge (J3)", "scanner": "J4 | USB scanner (J4)"}, {"+5V": "card - main, gauge, scanner"}),
             "two sources, each behind its diode": (
-                {"J1": (two, "12 V", ["VA", "GND"]), "D1": (diode, "SS34", ["+SYS", "VA"]), "J2": (two, "9 V", ["VB", "GND"]), "D2": (diode, "SS34", ["+SYS", "VB"]), "J3": (two, "LAMP", ["+SYS", "GND"])},
+                {"J1": (two, "12 V", ["+VA", "GND"]), "D1": (diode, "SS34", ["+SYS", "+VA"]), "J2": (two, "9 V", ["+VB", "GND"]), "D2": (diode, "SS34", ["+SYS", "+VB"]), "J3": (two, "LAMP", ["+SYS", "GND"])},
                 {"one": "J1 D1 | 12 V (J1)", "two": "J2 D2 | 9 V (J2)", "lamp": "J3 | | Lamp (J3)"}, {"+SYS": "one - two, lamp"}),
             "a plug and another one behind a fuse": (
                 {"J1": (two, "USB", ["+5V_USB", "GND"]), "F1": (res, "1 A", ["+5V_USB", "+5V"]), "J2": (two, "5 V", ["+5V", "GND"]), "J3": (two, "LAMP", ["+5V", "GND"])},
@@ -788,8 +824,226 @@ class Sheets(DrawTest):
             "two switches that feed each other": (
                 {"J1": (two, "24 V", ["+24V", "GND"]), "Q1": ("Power_Management:SMART", "SMART", ["+24V", "+LOAD", "IN"]), "Q2": ("Power_Management:SMART", "SMART", ["+LOAD", "+24V", "IN"]),
                  "J2": (two, "IN", ["IN", "GND"]), "J3": (two, "PUMP", ["+LOAD", "GND"])},
-                {"input": "J1 | 24 V (J1)", "first": "Q1 J2 | In (J2)", "second": "Q2", "pump": "J3 | | Pump (J3)"}, {"+24V": "second - input, first", "+LOAD": "first - second, pump"}),
+                {"input": "J1 | 24 V (J1)", "first": "Q1 J2 | In (J2)", "second": "Q2", "pump": "J3 | | Pump (J3)"}, {"+24V": "input > first, second", "+LOAD": "first > second, pump"}),
         }
+        self.check_arrows(cases)
+
+    def test_several_sources_of_a_supply_are_no_chain_unless_they_charge_a_battery(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        diode, res, reg, chip, nano, fet = "Device:D_Schottky", "Device:R", "Regulator_Linear:REG", "Logic:GATE", "MCU_Module:NANO", "Transistor_FET:Q_NMOS"
+        switch, jack = "Switch:SW_SPDT", "Connector:Barrel_Jack_Switch"
+        lamp, cell = {"J9": (two, "LAMP", ["+5V", "GND"])}, {"J9": (two, "LAMP", ["+BAT", "GND"])}
+        end = "J9 | | Lamp (J9)"
+        cases = {  # as in the test above; "<>": an arrow with two heads
+            "a USB plug and a terminal for the same supply": (
+                {"J1": (two, "USB", ["+5V", "GND"]), "J2": (two, "5 V", ["+5V", "GND"]), "U1": (reg, "REG", ["+5V", "GND", "+3V3"]), "J3": (two, "LAMP", ["+3V3", "GND"])},
+                {"usb": "J1 | USB (J1)", "terminal": "J2 | 5 V (J2)", "reg": "U1", "lamp": "J3 | | Lamp (J3)"}, {"+5V": "usb - terminal, reg", "+3V3": "reg > lamp"}),
+            "a regulator and a plug for the same supply": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J2": (two, "5 V", ["+5V", "GND"]), **lamp},
+                {"input": "J1 | 12 V (J1)", "reg": "U1", "five": "J2 | 5 V (J2)", "lamp": end}, {"+12V": "input > reg", "+5V": "reg - five, lamp"}),
+            "a regulator and a USB plug behind a fuse": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J2": (two, "USB", ["+USB", "GND"]), "F1": (res, "1 A", ["+USB", "+5V"]), **lamp},
+                {"input": "J1 | 12 V (J1)", "reg": "U1", "usb": "J2 F1 | USB (J2)", "lamp": end}, {"+12V": "input > reg", "+5V": "reg - usb, lamp"}),
+            "a plug that charges a battery directly": (
+                {"J1": (two, "2S LIPO", ["+BAT", "GND"]), "J2": (two, "CHARGE", ["+BAT", "GND"]), **cell}, {"battery": "J1 | LiPo battery (J1)", "charge": "J2 | Charger (J2)", "lamp": end}, {"+BAT": "charge > battery; battery > lamp"}),
+            "the same with the other numbers and a fuse": (
+                {"J2": (two, "2S LIPO", ["+BAT", "GND"]), "J1": (two, "CHARGE", ["+CHG", "GND"]), "F1": (res, "3 A", ["+CHG", "+BAT"]), **cell},
+                {"battery": "J2 | LiPo battery (J2)", "charge": "J1 F1 | Charger (J1)", "lamp": end}, {"+BAT": "charge > battery; battery > lamp"}),
+            "a charging plug behind a switch": (
+                {"J1": (two, "2S LIPO", ["+BAT", "GND"]), "J2": (two, "CHARGE", ["+CHG", "GND"]), "SW1": (switch, "ON", ["+BAT", "+CHG", "NC1"]), **cell},
+                {"battery": "J1 | LiPo battery (J1)", "charge": "J2 SW1 | Charger (J2)", "lamp": end}, {"+BAT": "charge > battery; battery > lamp"}),
+            "a module with a signal, which may charge the battery": (
+                {"J1": (two, "USB", ["+USB", "GND"]), "U1": (five, "MODULE", ["+USB", "GND", "+BAT", "STAT", "GND"]), "J2": (two, "PACK", ["+BAT", "GND"]), "U2": (chip, "CHIP", ["STAT", "A", "B", "+BAT", "GND"])},
+                {"usb": "J1 | USB (J1)", "module": "U1", "battery": "J2 | Battery (J2)", "logic": "U2"}, {"+USB": "usb > module", "+BAT": "battery - module, logic"}),
+            "a converter with a transistor and a USB plug at its output": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (chip, "CONTROLLER", ["FB", "+12V", "HG", "+12V", "GND"]), "Q1": (fet, "FET", ["HG", "+12V", "SW"]), "D1": (diode, "SS34", ["SW", "GND"]), "L1": (res, "33u", ["SW", "+5V"]),
+                 "J2": (two, "USB", ["+5V", "GND"]), **lamp}, {"input": "J1 | 12 V (J1)", "buck": "U1 Q1 D1 L1", "usb": "J2 | USB (J2)", "lamp": end}, {"+12V": "input > buck", "+5V": "usb - buck, lamp"}),
+            "a module between two plugs, which rather steps down": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "J2": (two, "USB", ["+5V", "GND"]), "U1": (three, "MODULE", ["+12V", "GND", "+5V"]), "J3": (two, "FAN", ["+12V", "GND"]), **lamp},
+                {"input": "J1 | 12 V (J1)", "usb": "J2 | USB (J2)", "module": "U1", "fan": "J3 | | Fan (J3)", "lamp": end}, {"+12V": "input > module, fan", "+5V": "usb - module, lamp"}),
+            "two chargers for one battery": (
+                {"J1": (two, "USB", ["+USB", "GND"]), "U1": (reg, "CHARGER", ["+USB", "GND", "+BAT"]), "J3": (two, "PANEL", ["+PV", "GND"]), "U2": (reg, "CHARGER", ["+PV", "GND", "+BAT"]), "J2": (two, "PACK", ["+BAT", "GND"]), **cell},
+                {"usb": "J1 U1 | USB (J1)", "solar": "J3 U2 | Solar panel (J3)", "battery": "J2 | Battery (J2)", "lamp": end}, {"+BAT": "usb > battery; solar > battery; battery > lamp"}),
+            "a charger whose pin for the battery KiCad calls an input, and a transistor against a battery put in the wrong way": (
+                {"J1": (two, "5 V", ["VIN", "GND"]), "U1": ("Battery_Management:CHARGER", "CHARGER", ["VIN", "GND", "+BAT"]), "J2": (two, "CELL", ["+CELL", "GND"]), "Q1": (fet, "P-FET", ["GATE", "+CELL", "+BAT"]),
+                 "R1": (res, "100k", ["GATE", "GND"]), **cell}, {"input": "J1 | 5 V (J1)", "charger": "U1", "battery": "J2 Q1 R1 | 18650 cell (J2)", "lamp": end}, {"VIN": "input > charger", "+BAT": "charger > battery; battery > lamp"}),
+            "a battery and an adapter, each behind its switch": (
+                {"J1": (two, "2x AA", ["+BAT", "GND"]), "SW1": (switch, "ON", ["+SYS", "+BAT", "NC1"]), "J2": (two, "5 V", ["+5V", "GND"]), "SW2": (switch, "ON", ["+SYS", "+5V", "NC2"]), "J9": (two, "LAMP", ["+SYS", "GND"])},
+                {"battery": "J1 SW1 | AA battery (J1)", "adapter": "J2 SW2 | 5 V adapter (J2)", "lamp": end}, {"+SYS": "battery - adapter, lamp"}),
+            "a load that is switched beside a battery with a charger": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (reg, "CHARGER", ["+5V", "GND", "+BAT"]), "J2": (two, "PACK", ["+BAT", "GND"]), "D1": (diode, "SS34", ["+SYS", "+5V"]), "Q1": (fet, "P-FET", ["+5V", "+BAT", "+SYS"]),
+                 "J9": (two, "LAMP", ["+SYS", "GND"])},
+                {"input": "J1 | 5 V (J1)", "charger": "U1", "battery": "J2 | Battery (J2)", "path": "D1 Q1", "lamp": end}, {"+BAT": "charger > battery; battery > path", "+SYS": "path > lamp"}),
+            "a solar cell is no battery": (
+                {"BT1": ("Device:Solar_Cell", "5 V", ["+PV", "GND"]), "J1": (two, "USB", ["+PV", "GND"]), "U1": (reg, "CHARGER", ["+PV", "GND", "+BAT"]), "J2": (two, "PACK", ["+BAT", "GND"])},
+                {"solar": "BT1", "usb": "J1 | USB (J1)", "charger": "U1", "battery": "J2 | Battery (J2)"}, {"+PV": "solar - usb, charger", "+BAT": "charger > battery"}),
+            "nor by its Korean name": (
+                {"J3": (two, "PANEL", ["+PV", "GND"]), "J1": (two, "USB", ["+PV", "GND"]), "U1": (reg, "CHARGER", ["+PV", "GND", "+BAT"]), "J2": (two, "PACK", ["+BAT", "GND"])},
+                {"solar": "J3 | 태양전지 (J3)", "usb": "J1 | USB (J1)", "charger": "U1", "battery": "J2 | 리튬이온 전지 (J2)"}, {"+PV": "usb - solar, charger", "+BAT": "charger > battery"}),
+            "a jack that leads a battery on when nothing is plugged in": (
+                {"BT1": ("Device:Battery_Cell", "9 V", ["+9BAT", "GND"]), "J1": (jack, "9 V DC", ["GND", "+9V", "+9BAT"]), "J9": (two, "LAMP", ["+9V", "GND"])},
+                {"battery": "BT1", "jack": "J1 | 9 V adapter (J1)", "lamp": end}, {"+9BAT": "battery > jack", "+9V": "jack > lamp"}),
+            "a jack that takes the battery out by its other pole": (
+                {"BT1": ("Device:Battery_Cell", "9 V", ["+9V", "RETURN"]), "J1": (jack, "9 V DC", ["+9V", "GND", "RETURN"]), "J9": (two, "LAMP", ["+9V", "GND"])},
+                {"battery": "BT1", "jack": "J1 | 9 V DC (J1)", "lamp": end}, {"+9V": "battery - jack, lamp"}),
+            "a charger on a header whose output goes on": (
+                {"BT1": ("Device:Battery_Cell", "18650", ["+BAT", "-BAT"]), "U1": (five, "TP4056", ["+BAT", "-BAT", "+OUT", "GND", "CHRG"]), "R1": (res, "1k", ["CHRG", "+OUT"]), "J9": (two, "LAMP", ["+OUT", "GND"])},
+                {"cell": "BT1", "charger": "U1 R1", "lamp": end}, {"+BAT": "charger <> cell", "-BAT": "charger <> cell", "+OUT": "charger > lamp"}),
+            "the same without a wire for its signal": (
+                {"BT1": ("Device:Battery_Cell", "18650", ["+BAT", "-BAT"]), "U1": (five, "TP4056", ["+BAT", "-BAT", "+OUT", "GND", "GND"]), "J9": (two, "LAMP", ["+OUT", "GND"])},
+                {"cell": "BT1", "charger": "U1", "lamp": end}, {"+BAT": "charger <> cell", "-BAT": "charger <> cell", "+OUT": "charger > lamp"}),
+            "two modules at a battery, of which the one nearer to the plug charges it": (
+                {"J1": (two, "USB", ["+USB", "GND"]), "U1": (three, "MODULE A", ["+USB", "GND", "+BAT"]), "BT1": ("Device:Battery_Cell", "18650", ["+BAT", "GND"]), "U2": (three, "MODULE B", ["+BAT", "GND", "+5V"]),
+                 "D1": (diode, "SS34", ["+5V", "+USB"]), **lamp},
+                {"usb": "J1 | USB (J1)", "charger": "U1", "cell": "BT1", "boost": "U2", "path": "D1", "lamp": end}, {"+USB": "usb > charger, path", "+BAT": "charger > cell; cell > boost", "+5V": "path - boost, lamp"}),
+            "a charger on a header that a board may feed": (
+                {"A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "IO"]), "U1": (three, "CHARGER MODULE", ["+5V", "GND", "+BAT"]), "J2": (two, "PACK", ["+BAT", "GND"]), "J3": (three, "SENSOR", ["+3V3", "IO", "GND"])},
+                {"board": "A1", "charger": "U1", "battery": "J2 | Battery (J2)", "sensor": "J3 | Sensor (J3)"}, {"+5V": "board - charger", "+3V3": "board > sensor"}),
+            "a reserve that is charged from the supply it feeds": (
+                {"J1": (five, "MAIN", ["+5V", "A", "B", "NC1", "GND"]), "U1": (reg, "CHARGER", ["+5V", "GND", "+BAT"]), "J2": (two, "PACK", ["+BAT", "GND"]), "U2": (reg, "BOOST", ["+BAT", "GND", "+5V"]),
+                 "U3": (chip, "CHIP", ["A", "B", "C", "+5V", "GND"])},
+                {"main": "J1 U3 | Main board (J1) | Main board (J1)", "charger": "U1", "battery": "J2 | Battery (J2)", "boost": "U2"}, {"+5V": "boost - main, charger", "+BAT": "charger > battery; battery > boost"}),
+            "a reserve for a small computer, with coils": (
+                {"J1": ("Connector:Raspberry_Pi", "PI", ["+5V", "SDA", "SCL", "GND"]), "U1": (reg, "CHARGER", ["+5V", "GND", "+BAT"]), "BT1": ("Device:Battery_Cell", "18650", ["+BAT", "GND"]),
+                 "U2": (chip, "BOOST", ["FB", "+BAT", "SW", "+BAT", "GND"]), "L1": (res, "4u7", ["+BAT", "SW"]), "D1": (diode, "SS34", ["+5V", "SW"])},
+                {"pi": "J1 | Raspberry Pi (J1) | Raspberry Pi (J1)", "charger": "U1", "cell": "BT1", "boost": "U2 L1 D1"}, {"+5V": "pi - charger, boost", "+BAT": "charger > cell; cell > boost"}),
+            "a chip with its coil at a solar cell": (
+                {"J1": (two, "PANEL", ["+SUN", "GND"]), "U1": ("Test:TWO_SUPPLIES", "HARVESTER", ["+SUN", "+STORE", "GND", None, "SW"]), "L1": (res, "22u", ["+SUN", "SW"]), "D1": (diode, "SS34", ["+STORE", "SW"]),
+                 "J2": (two, "SUPERCAP", ["+STORE", "GND"]), "J9": (two, "LAMP", ["+STORE", "GND"])},
+                {"panel": "J1 | Solar panel (J1)", "harvester": "U1 L1 D1", "store": "J2 | Supercapacitor (J2)", "lamp": end}, {"+SUN": "panel > harvester", "+STORE": "harvester > store; store > lamp"}),
+        }
+        self.check_arrows(cases)
+
+    def test_what_brings_a_supply_and_what_leads_it_on(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        diode, res, cap, reg, chip, nano, amp = "Device:D_Schottky", "Device:R", "Device:C", "Regulator_Linear:REG", "Logic:GATE", "MCU_Module:NANO", "Amplifier_Operational:OPAMP"
+        end = "J9 | | Lamp (J9)"
+        cases = {
+            "a board on a cable that brings 5 V": (
+                {"A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "IO"]), "J1": (three, "BUS", ["+5V", "IO", "GND"])}, {"board": "A1", "bus": "J1 | 5 V and I2C (J1) | 5 V and I2C (J1)"}, {"+5V": "board - bus"}),
+            "a board beside a converter that has a pin to switch it": (
+                {"J1": (two, "PACK", ["+BAT", "GND"]), "U1": (five, "BUCK", ["EN", "+BAT", "GND", "+5V", "PG"]), "A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "EN"]), "R1": (res, "10k", ["PG", "+5V"])},
+                {"battery": "J1 | Battery (J1)", "converter": "U1 R1", "board": "A1"}, {"+BAT": "battery > converter", "+5V": "converter - board"}),
+            "a board that a converter feeds behind a plug with signals": (
+                {"J1": (five, "BUS", ["+24V", "A", "B", "NC1", "GND"]), "U1": (chip, "BUCK", ["FB", "+24V", "SW", "+24V", "GND"]), "L1": (res, "33u", ["SW", "+5V"]), "D1": (diode, "SS34", ["SW", "GND"]), "R8": (res, "10k", ["FB", "GND"]),
+                 "A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "A"]), "U2": (chip, "CHIP", ["A", "B", "C", "+5V", "GND"])},
+                {"bus": "J1 | 24 V and RS-485 (J1) | 24 V and RS-485 (J1)", "buck": "U1 L1 D1 R8", "board": "A1", "driver": "U2"}, {"+24V": "bus > buck", "+5V": "buck > board, driver"}),
+            "a board that has its own regulator beside a stronger one": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "REG", ["+12V", "GND", "+5V"]), "A1": (nano, "NANO", ["+12V", "+5V", "+3V3", "GND", "IO"]), "J2": (three, "SERVO", ["+5V", "IO", "GND"])},
+                {"input": "J1 | 12 V (J1)", "reg": "U1", "board": "A1", "servo": "J2 | | Servo (J2)"}, {"+12V": "input > reg, board", "+5V": "reg > board, servo"}),
+            "a small computer that takes its supply from the only other plug": (
+                {"J1": (five, "MAIN", ["+5V", "SDA", "SCL", "NC1", "GND"]), "J2": ("Connector:Raspberry_Pi", "PI", ["+5V", "SDA", "SCL", "GND"]), "U1": (chip, "CHIP", ["SDA", "SCL", "A", "+5V", "GND"])},
+                {"main": "J1 | Main board (J1) | Main board (J1)", "pi": "J2 | | Raspberry Pi (J2)", "logic": "U1"}, {"+5V": "main > pi, logic"}),
+            "a small computer beside a plug that says that it brings a supply": (
+                {"J2": ("Connector:Raspberry_Pi", "PI", ["+5V", "SDA", "SCL", "GND"]), "J1": (five, "BUS", ["+5V", "A", "B", "NC1", "GND"]), "U1": (chip, "CHIP", ["SDA", "SCL", "A", "+5V", "GND"])},
+                {"pi": "J2 | Raspberry Pi (J2) | Raspberry Pi (J2)", "bus": "J1 | 5 V and CAN (J1) | 5 V and CAN (J1)", "logic": "U1"}, {"+5V": "pi - bus, logic"}),
+            "a plug for two supplies beside one with signals": (
+                {"J1": (three, "SUPPLY", ["+12V", "+5V", "GND"]), "J2": (five, "BUS", ["+5V", "A", "B", "NC1", "GND"]), "U1": (chip, "CHIP", ["A", "C", "B", "+5V", "GND"]), "J9": (two, "LAMP", ["+12V", "GND"])},
+                {"input": "J1 | 12 V and 5 V (J1)", "bus": "J2 | Bus (J2) | Bus (J2)", "logic": "U1", "lamp": end}, {"+12V": "input > lamp", "+5V": "input > bus, logic"}),
+            "the lower end of a pump, whose diode leads nothing to the supply": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "J9": (two, "PUMP", ["+12V", "-PUMP"]), "D1": (diode, "1N4007", ["+12V", "-PUMP"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["ON", "-PUMP", "GND"]), "J2": (two, "ON", ["ON", "GND"])},
+                {"input": "J1 | 12 V (J1)", "drive": "Q1 J2 | On (J2)", "pump": "J9 D1 | | Pump (J9)"}, {"+12V": "input > pump", "-PUMP": "drive - pump"}),
+            "a board with two supplies, one of which it charges itself": (
+                {"J1": (three, "HOST", ["+5V", "IO", "GND"]), "A1": ("MCU_Module:CELL_BOARD", "BOARD", ["+5V", "+BAT", "+3V3", "GND", "IO"]), "U1": (reg, "CHARGER", ["+3V3", "GND", "+BAT"]),
+                 "BT1": ("Device:Battery_Cell", "18650", ["+BAT", "GND"]), "J2": (three, "SENSOR", ["+3V3", "IO", "GND"])}, {"input": "J1 | Host (J1) | Host (J1)", "board": "A1", "charger": "U1", "cell": "BT1", "sensor": "J2 | Sensor (J2)"},
+                {"+5V": "input > board", "+3V3": "board > charger, sensor", "+BAT": "charger > cell; cell > board"}),
+            "one plug for all, with a supply below ground": (
+                {"J1": (five, "CARD", ["+15V", "-15V", "IN", "OUT", "GND"]), "U1": (amp, "OPAMP", ["IN", "FB", "MID", "-15V", "+15V"]), "R1": (res, "10k", ["FB", "MID"]), "U2": (amp, "OPAMP", ["MID", "OUT", "OUT", "-15V", "+15V"])},
+                {"card": "J1 | Main board (J1) | Main board (J1)", "one": "U1 R1", "two": "U2"}, {"+15V": "card > one, two", "-15V": "card > one, two"}),
+            "a chip with a regulator of its own, which KiCad does not tell": (
+                {"J1": ("Connector:USB_B", "USB", ["+5V", "D", "GND"]), "U1": ("Test:TWO_SUPPLIES", "BRIDGE", ["+5V", "+3V3", "GND", "D", "TXD"]), "J2": (five, "TARGET", ["+3V3", "TXD", "A", "NC1", "GND"]), "R1": (res, "1k", ["A", "TXD"])},
+                {"usb": "J1 | USB (J1)", "bridge": "U1 R1", "target": "J2 | Target (J2) | Target (J2)"}, {"+5V": "usb > bridge", "+3V3": "bridge - target"}),
+            "a clock with a cell of its own": (
+                {"J1": (five, "HOST", ["+3V3", "A", "B", "NC1", "GND"]), "U1": ("Test:TWO_SUPPLIES", "CLOCK", ["+3V3", "+CELL", "GND", "A", "B"]), "BT1": ("Device:Battery_Cell", "CR2032", ["+CELL", "GND"])},
+                {"host": "J1 | Host (J1) | Host (J1)", "clock": "U1", "cell": "BT1"}, {"+3V3": "host > clock", "+CELL": "cell > clock"}),
+            "a socket with pins that lead nowhere": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (reg, "REG", ["+5V", "GND", "+3V3"]), "J2": (five, "RADIO", ["+3V3", None, None, None, "GND"]), "J3": (three, "SENSOR", ["+3V3", None, "GND"])},
+                {"input": "J1 | 5 V (J1)", "reg": "U1", "radio": "J2 | Radio (J2)", "sensor": "J3 | Sensor (J3)"}, {"+5V": "input > reg", "+3V3": "reg > radio, sensor"}),
+            "a switch on wires before a transformer": (
+                {"J1": (two, "MAINS", ["+L", "+N"]), "J2": (two, "SWITCH", ["+L", "+LS"]), "T1": ("Device:Transformer_1P_1S", "TRANSFORMER", ["+LS", "+N", "SA", "SB"]), "D1": (diode, "1N4007", ["+17V", "SA"]), "D2": (diode, "1N4007", ["+17V", "SB"]),
+                 "J9": (two, "LAMP", ["+17V", "GND"])}, {"mains": "J1 | Mains (J1)", "switch": "J2 | Switch (J2)", "supply": "T1 D1 D2", "lamp": end}, {"+L": "mains > switch", "+LS": "switch > supply", "+N": "mains > supply", "+17V": "supply > lamp"}),
+            "the only plug, which brings two supplies": (
+                {"J1": (five, "MAIN", ["+5V", "+3V3", "A", "B", "GND"]), "U1": (chip, "CHIP", ["A", "C", "B", "+5V", "GND"]), "U2": (chip, "CHIP", ["C", "A", "D", "+3V3", "GND"])},
+                {"main": "J1 | Main board (J1) | Main board (J1)", "one": "U1", "two": "U2"}, {"+5V": "main > one", "+3V3": "main > two"}),
+            "a plug that says what it brings beside that of a sensor": (
+                {"J3": (three, "FLOW", ["+5V", "PULSE", "GND"]), "J4": (five, "BUS", ["+12V", "A", "B", "NC1", "GND"]), "U1": (three, "MODULE", ["+12V", "GND", "+5V"]), "U2": (chip, "CHIP", ["A", "PULSE", "B", "+5V", "GND"])},
+                {"input": "J4 | 12 V and CAN (J4) | 12 V and CAN (J4)", "module": "U1", "logic": "U2", "sensor": "J3 | Flow sensor (J3)"}, {"+12V": "input - module", "+5V": "module - logic, sensor"}),
+            "a sensor whose signal goes out at a plug of its own": (
+                {"J1": (three, "PIR", ["+5V", "SIG", "GND"]), "J2": (two, "ALARM", ["SIG", "GND"]), "J3": (two, "USB", ["+5V", "GND"]), "J9": (two, "LAMP", ["+5V", "GND"])},
+                {"sensor": "J1 | Sensor (J1)", "alarm": "J2 | | Alarm (J2)", "usb": "J3 | USB (J3)", "lamp": end}, {"+5V": "usb > sensor, lamp"}),
+            "a switch on wires that has a lamp": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "J2": (three, "ROCKER SWITCH", ["+12V", "+12S", "GND"]), "U1": (reg, "REG", ["+12S", "GND", "+5V"]), "J9": (two, "LAMP", ["+5V", "GND"])},
+                {"input": "J1 | 12 V (J1)", "switch": "J2 | Switch with a lamp (J2)", "reg": "U1", "lamp": end}, {"+12V": "input > switch", "+12S": "switch > reg", "+5V": "reg > lamp"}),
+            "a button whose pull-up has a capacitor takes the supply and measures nothing": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "REG", ["+12V", "GND", "+3V3"]), "R1": (res, "10k", ["+3V3", "KEY"]), "C1": (cap, "100n", ["KEY", "GND"]), "SW1": ("Relay:SPST", "KEY", ["KEY", "GND", "KEY", "GND"]),
+                 "U2": (chip, "CHIP", ["KEY", "GND", "A", "+3V3", "GND"])}, {"input": "J1 | 12 V (J1)", "reg": "U1", "button": "R1 C1 SW1", "logic": "U2"}, {"+3V3": "reg > button, logic"}),
+            "a switch in a chip whose output KiCad calls passive": (
+                {"J1": (two, "3.3 V", ["+3V3", "GND"]), "U1": ("Power_Management:LOAD", "SWITCH", ["+3V3", "GND", "+3VS", "ON"]), "J2": (two, "ON", ["ON", "GND"]), "J3": (three, "GPS", ["+3VS", "TX", "GND"]), "R1": (res, "1k", ["TX", "ON"])},
+                {"input": "J1 | 3.3 V (J1)", "switch": "U1 J2 | On (J2)", "gps": "J3 R1 | GPS (J3)"}, {"+3V3": "input > switch", "+3VS": "switch > gps"}),
+            "a filter, a bridge of copper and a chip that measures the current": (
+                {"J1": (two, "24 V", ["+24V", "GND"]), "FL1": ("Filter:EMI", "FILTER", ["+24V", "+24F", "GND", "GND_F"]), "NT1": (res, "NET TIE", ["+24F", "+24A"]),
+                 "U1": ("Sensor_Current:HALL", "HALL", ["+24A", "+24A", "+VM", "+VM", "GND_F", "I", "+5V"]),
+                 "U2": (reg, "REG", ["+24F", "GND_F", "+5V"]), "J9": (three, "MOTOR", ["+VM", "I", "GND_F"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["I", "+VM", "GND_F"])},
+                {"input": "J1 FL1 | 24 V (J1)", "tie": "NT1", "current": "U1", "reg": "U2", "motor": "J9 Q1 | | Motor (J9)"}, {"+24F": "input > tie, reg", "+24A": "tie > current", "+VM": "current > motor", "+5V": "reg > current"}),
+            "an adapter for alternating current and two diodes": (
+                {"J1": (two, "15 V AC", ["AC", "GND"]), "D1": (diode, "1N4007", ["+VR", "AC"]), "D2": (diode, "1N4007", ["AC", "-VR"]), "J9": (three, "AMPLIFIER", ["+VR", "GND", "-VR"])},
+                {"rectifier": "J1 D1 D2 | 15 V AC adapter (J1)", "amplifier": "J9 | | Amplifier (J9)"}, {"+VR": "rectifier > amplifier", "-VR": "rectifier > amplifier"}),
+        }
+        self.check_arrows(cases)
+
+    def test_the_blocks_file_names_the_sources_of_a_supply_and_the_red_lines_are_said_in_words(self) -> None:
+        two, reg = "Connector_Generic:Conn_01x02", "Regulator_Linear:REG"
+        rail = {"J1": (two, "USB", ["+5V", "GND"]), "J2": (two, "5 V", ["+5V", "GND"]), "U1": (reg, "REG", ["+5V", "GND", "+3V3"]), "J3": (two, "LAMP", ["+3V3", "GND"])}
+        rails = [{"id": "usb", "title": "USB", "in": ["USB (J1)"], "parts": ["J1"]}, {"id": "terminal", "title": "Terminal", "in": ["5 V (J2)"], "parts": ["J2"]}, {"id": "reg", "title": "Regulator", "parts": ["U1"]},
+                 {"id": "lamp", "title": "Lamp", "out": ["Lamp (J3)"], "parts": ["J3"]}]
+        store = {"J1": (two, "CHARGE", ["+BAT", "GND"]), "J2": (two, "2S LIPO", ["+BAT", "GND"]), "J3": (two, "LAMP", ["+BAT", "GND"])}
+        plugs = [{"id": "one", "title": "One", "in": ["Charger (J1)"], "parts": ["J1"]}, {"id": "two", "title": "Two", "in": ["LiPo battery (J2)"], "parts": ["J2"]}, {"id": "lamp", "title": "Lamp", "out": ["Lamp (J3)"], "parts": ["J3"]}]
+        plain, called = {**store, "J2": (two, "XT60", ["+BAT", "GND"])}, [plugs[0], {**plugs[1], "in": ["XT60 (J2)"]}, plugs[2]]
+        for case, parts, blocks, told, expected, note in (
+                ("nothing said", rail, rails, {}, ["supply +5V: usb -- terminal, reg", "supply +3V3: reg -> lamp"], True),
+                ("two rivals", rail, rails, {"+5V": ["terminal", "usb"]}, ["supply +5V: terminal -> reg", "supply +5V: usb -> reg", "supply +3V3: reg -> lamp"], False),
+                ("a battery among them, whatever the order", store, plugs, {"+BAT": ["two", "one"]}, ["supply +BAT: one -> two", "supply +BAT: two -> lamp"], False),
+                ("a battery by the title of its block", plain, [called[0], {**called[1], "title": "Battery"}, called[2]], {"+BAT": ["two", "one"]}, ["supply +BAT: one -> two", "supply +BAT: two -> lamp"], False),
+                ("two batteries", {**store, "J1": (two, "2S LIPO", ["+BAT", "GND"])}, [{**plugs[0], "in": ["LiPo battery (J1)"]}, *plugs[1:]], {"+BAT": ["one", "two"]}, ["supply +BAT: one -> lamp", "supply +BAT: two -> lamp"], False),
+                ("no word of a battery", plain, called, {"+BAT": ["two", "one"]}, ["supply +BAT: two -> lamp", "supply +BAT: one -> lamp"], False)):
+            with self.subTest(case):
+                design = draw.read_design(make_project(self.tmp, parts, name=case.replace(" ", "_").replace(",", "")))
+                book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Ways", "blocks": blocks, "pages": "each", "from": told}), design), "en")
+                self.assertEqual((book.told(), any("do not tell" in line for line in book.doubts())), (expected, note))
+        charger = {"BT1": ("Device:Battery_Cell", "18650", ["+BAT", "GND"]), "U1": ("Connector_Generic:Conn_01x05", "TP4056", ["+BAT", "GND", "+OUT", "GND", "GND"]), "J3": (two, "LAMP", ["+OUT", "GND"])}
+        blocks = [{"id": "cell", "title": "Cell", "parts": ["BT1"]}, {"id": "charger", "title": "Charger", "parts": ["U1"]}, {"id": "lamp", "title": "Lamp", "out": ["Lamp (J3)"], "parts": ["J3"]}]
+        design = draw.read_design(make_project(self.tmp, charger))
+        self.assertEqual(draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Ways", "blocks": blocks, "pages": "each"}), design), "en").told(), ["supply +BAT: charger <-> cell", "supply +OUT: charger -> lamp"])
+
+    def test_the_names_by_which_a_plug_is_that_of_a_battery(self) -> None:
+        plug, cell, sun = "Connector_Generic:Conn_01x02", "Device:Battery_Cell", "Device:Solar_Cell"
+        design = draw.read_design(make_project(self.tmp, {"J1": (plug, "XT60", ["+BAT", "GND"]), "BT1": (cell, "1.5 V", ["+BAT", "GND"]), "BT2": (sun, "5 V", ["+BAT", "GND"]), "R1": ("Device:R", "1k", ["+BAT", "GND"])}))
+        def is_one(text: str, ref: str = "J1") -> bool:
+            blocks = [{"id": "one", "title": "One", "in": [f"{text} ({ref})"] if text else [], "parts": ["J1", "BT1", "BT2", "R1"]}]
+            return draw.is_battery(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Names", "blocks": blocks}), design), ref)
+        for text in ("Battery", "12 V battery", "BATT", "18650", "2x 18650 cells", "CR2032", "Coin cell", "Li-ion", "LiPo", "LiPo pack", "2S LiPo", "LiFePO4 12 V", "AA cells", "2x AAA cell", "Alkaline cell", "NiCd cell",
+                     "3.7 V 2000 mAh", "Battery 3.7 V 2000 mAh", "Protected cell", "Battery holder", "Battery with a fuse", "Accu", "Akku", "Supercapacitor", "배터리", "리튬이온 전지", "건전지 2개", "9 V 전지", "18650 셀", "배터리 팩",
+                     "전지 홀더", "배터리 단자", "슈퍼캡", "슈퍼 커패시터", "Plug of the battery", "12 V (battery)", "Supply from the car battery", "Screw terminals for a 12 V battery", "Battery in the lid", "전원 (배터리)", "배터리의 단자",
+                     "NiMH", "12 V lead-acid", "12 V SLA", "Battery power", "Battery leads", "Battery and temperature sensor", "리포", "리튬 이온", "배터리 전원", "배터리 케이블", "리포 배터리와 온도 센서"):
+            with self.subTest(text):
+                self.assertTrue(is_one(text))
+        for text in ("Load cell", "Solar cell", "Fuel cell", "태양전지", "연료전지", "운전지", "Battery gauge", "Battery charger", "Battery temperature sensor", "Cellular modem", "5 V adapter", "Charger", "배터리 충전기", "로드셀", "",
+                     "Temperature sensor on the battery", "NTC of the battery", "USB-C to charge the battery", "Charger for the battery", "Thermistor (battery)", "온도 센서 (배터리)", "배터리의 온도",
+                     "Temperature sensor and battery gauge", "Slave", "Battery power switch", "리포트", "온도 센서와 배터리 충전기"):
+            with self.subTest(text):
+                self.assertFalse(is_one(text))
+        self.assertEqual([is_one("", ref) for ref in ("BT1", "BT2", "R1")], [True, True, False])  # a symbol says what it is
+
+    def test_a_net_without_a_pin_changes_nothing(self) -> None:
+        project = make_project(self.tmp, AMPLIFIER)
+        plain = draw.Book(design := draw.read_design(project), draw.read_plan(self.blocks(AMPLIFIER_BLOCKS), design), "en").told()
+        ir = json.loads((project / "ir.json").read_text(encoding="utf-8"))
+        ir["nets"] += [{"name": "+9V", "kind": "power", "pins": []}, {"name": "SPARE", "kind": "signal", "pins": []}]
+        (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+        self.assertEqual(draw.Book(design := draw.read_design(project), draw.read_plan(self.blocks(AMPLIFIER_BLOCKS), design), "en").told(), plain)
+
+    def check_arrows(self, cases: dict) -> None:
+        """``cases``: {name: (parts, {block: its parts | in | out}, {supply: its arrows})}, a line with no head as a net that a note names."""
         for i, (case, (parts, division, expected)) in enumerate(cases.items()):
             with self.subTest(case):
                 parts = {ref: (symbol, value, [net or f"OPEN_{ref}{k}" for k, net in enumerate(nets)]) for ref, (symbol, value, nets) in parts.items()}
@@ -800,7 +1054,7 @@ class Sheets(DrawTest):
                 arrows: dict = {}
                 for b in book.bundles():
                     for net in b.names if b.kind == "supply" else ():
-                        arrows.setdefault(net, []).append(f"{b.source} {'>' if b.sure else '-'} {', '.join(b.targets)}")
+                        arrows.setdefault(net, []).append(f"{b.source} {'<>' if b.both else '>' if b.sure else '-'} {', '.join(b.targets)}")
                 self.assertEqual({net: "; ".join(arrows.get(net, [])) for net in expected}, expected)
                 notes = " ".join(note for note in book.doubts() if "do not tell" in note)
                 self.assertEqual({net for net in expected if re.search(rf"(?<!\w){re.escape(net)}(?!\w)", notes)}, {net for net, text in expected.items() if " - " in text})
@@ -834,6 +1088,524 @@ class Sheets(DrawTest):
                   {"id": "lamp", "title": "Lamp", "in": ["Sensor (J2)"], "out": ["Lamp (J3)"], "parts": ["J2", "R3", "Q1", "J3"]}]
         book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Lamp", "blocks": blocks}), design), "en")
         self.assertEqual(book.supplying(), ("USB-C (J1)", "Lamp (J3)"))
+
+    def test_a_supply_that_comes_with_signals_has_a_red_arrow_of_its_own(self) -> None:
+        two, five, chip, cap = "Connector_Generic:Conn_01x02", "Connector_Generic:Conn_01x05", "Logic:GATE", "Device:C"
+        parts = {"J1": (five, "HOST", ["+5V", "SDA", "SCL", "IRQ", "GND"]), "J4": (five, "HOST", ["+5V", "SDA", "SCL", "IRQ", "GND"]), "C1": (cap, "100n", ["+5V", "GND"]),
+                 "J2": (two, "12 V", ["+12V", "GND"]), "U3": ("Regulator_Linear:REG", "REG", ["+12V", "GND", "+3V3"]), "C2": (cap, "1u", ["+3V3", "GND"]),
+                 "U1": (chip, "LOGIC", ["SDA", "SCL", "IRQ", "+5V", "GND"]), "J3": (five, "SENSOR", ["+3V3", "A", "B", "C", "GND"]), "U2": (chip, "MORE", ["A", "B", "C", "+3V3", "GND"])}
+        blocks = [{"id": "plug", "title": "Plug", "in": ["Controller board (J1, J4)"], "parts": ["J1", "J4", "C1"]}, {"id": "supply", "title": "Supply", "in": ["12 V (J2)"], "parts": ["J2", "U3", "C2"]},
+                  {"id": "logic", "title": "Logic", "parts": ["U1"]}, {"id": "sensor", "title": "Sensor", "in": ["Sensor (J3)"], "parts": ["J3", "U2"]}]
+        design = draw.read_design(make_project(self.tmp, parts))
+        book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Sensor", "blocks": blocks, "pages": "each"}), design), "en")
+        self.assertEqual({name: texts for name, texts in book.brought().items() if texts}, {"plug": ["+5V (J1, J4)"]})  # not what is red already, nor what the board gives to its sensor
+        texts = {}
+        for node in draw.kids(draw.parse(book.main()[0]), "text"):
+            texts[node[1]] = [float(v) for v in draw.kid(draw.kid(draw.kid(node, "effects"), "font"), "color")[1:4]]
+        red, blue = ([float(v) for v in draw.INK[kind]] for kind in ("supply", "signal"))
+        self.assertEqual([texts[name] for name in ("+5V (J1, J4)", "12 V (J2)", "Sensor (J3)")], [red, red, blue])
+        self.assertEqual({tuple(color) for name, color in texts.items() if "ontroller" in name}, {tuple(blue)})
+        parts = {"J1": (two, "12 V", ["+12V", "GND"]), "U1": ("Regulator_Linear:REG", "CHARGER", ["+12V", "GND", "+BAT"]), "J2": ("Connector_Generic:Conn_01x03", "LIPO", ["+BAT", "NTC", "GND"]),
+                 "R1": ("Device:R", "10k", ["+BAT", "NTC"]), "U2": (chip, "LOGIC", ["NTC", "GND", "OUT", "+BAT", "GND"])}
+        blocks = [{"id": "charger", "title": "Charger", "in": ["12 V (J1)"], "parts": ["J1", "U1"]}, {"id": "cell", "title": "Cell", "in": ["LiPo battery (J2)"], "out": ["LiPo battery (J2)"], "parts": ["J2", "R1"]},
+                  {"id": "logic", "title": "Logic", "parts": ["U2"]}]
+        design = draw.read_design(make_project(self.tmp, parts, "pack"))  # another block feeds it, and it feeds the rest: its cable carries a thermistor as well
+        book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Cell", "blocks": blocks, "pages": "each"}), design), "en")
+        self.assertEqual({name: texts for name, texts in book.brought().items() if texts}, {"cell": ["+BAT (J2)"]})
+
+    def test_a_battery_feeds_what_lies_beyond_its_fuse_and_the_transistor_against_wrong_polarity(self) -> None:
+        two, res, reg, usb = "Connector_Generic:Conn_01x02", "Device:R", "Regulator_Linear:REG", "J1 U1 | 5 V (J1)"
+        cell = {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (reg, "TP4056", ["+5V", "GND", "+BAT"]), "J2": (two, "18650", ["+CELL", "GND"]), "F1": (res, "2 A", ["+CELL", "+FUSED"])}
+        lamp = {"U2": (reg, "REG", ["+BAT", "GND", "+3V3"]), "J3": (two, "OUT", ["+3V3", "GND"])}
+        guard = {"Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "+BAT", "+FUSED"]), "R1": (res, "100k", ["GATE", "GND"])}
+        three = {**guard, "Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "+SAFE", "+FUSED"]), "R2": (res, "0.01", ["+SAFE", "+BAT"])}
+        late = {"U1": (reg, "TP4056", ["+5V", "GND", "+CHG"]), "D1": ("Device:D_Schottky", "SS34", ["+BAT", "+CHG"])}
+        switch = {**guard, "Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "+BAT", "+SW"]), "SW1": ("Switch:SW_SPDT", "ON", ["+SW", "+FUSED", None])}
+        lit = {**lamp, "U2": (reg, "REG", ["+5V", "GND", "+3V3"])}
+        joint = {"J1": (two, "USB 5 V", ["+VBUS", "GND"]), "F1": (res, "1 A", ["+VBUS", "+5V"]), "J2": (two, "5 V IN", ["+TERM", "GND"]), "F2": (res, "1 A", ["+TERM", "+5V"]), **lit}
+        battery, one, both = "J2 F1 | 18650 (J2)", "usb > guard; guard > out", "guard <> battery"
+        self.check_arrows({
+            "all in the block of the battery": ({**cell, **guard, **lamp}, {"usb": usb, "battery": "J2 F1 Q1 R1 | 18650 (J2)", "out": "U2 J3"}, {"+BAT": "usb > battery; battery > out"}),
+            "the transistor in a block of its own": ({**cell, **guard, **lamp}, {"usb": usb, "battery": battery, "guard": "Q1 R1", "out": "U2 J3"}, {"+BAT": one, "+FUSED": both}),
+            "the plug in a block of its own": ({**cell, **guard, **lamp}, {"usb": usb, "battery": "J2 | 18650 (J2)", "guard": "F1 Q1 R1", "out": "U2 J3"}, {"+BAT": one, "+CELL": both}),
+            "the transistor beside the load": ({**cell, **guard, **lamp}, {"usb": usb, "battery": battery, "out": "Q1 R1 U2 J3"}, {"+BAT": "usb > out", "+FUSED": "out <> battery"}),
+            "the transistor beside the charger": ({**cell, **guard, **lamp}, {"usb": usb.replace("U1", "U1 Q1 R1"), "battery": battery, "out": "U2 J3"}, {"+BAT": "usb > out", "+FUSED": "usb <> battery"}),
+            "a shunt behind it": ({**cell, **three, **lamp}, {"usb": usb, "battery": battery, "guard": "Q1 R1 R2", "out": "U2 J3"}, {"+BAT": one, "+FUSED": both}),
+            "a diode behind the charger": ({**cell, **guard, **lamp, **late}, {"usb": usb, "battery": battery, "guard": "Q1 R1 D1", "out": "U2 J3"}, {"+CHG": "usb > guard", "+BAT": "guard > out", "+FUSED": both}),
+            "nothing beyond it but the charger": ({**cell, **guard}, {"usb": usb, "battery": battery, "guard": "Q1 R1"}, {"+BAT": "usb > guard", "+FUSED": "guard > battery"}),
+            "a switch between them, which may be open": ({**cell, **switch, **lamp}, {"usb": usb, "battery": battery, "guard": "Q1 R1 SW1", "out": "U2 J3"}, {"+BAT": "usb - guard, out"}),
+            "a charger with a plug of its own on the board's supply": (
+                {**cell, "U1": (reg, "REG", ["+BAT", "GND", "+5V"]), "J1": (two, "CHARGER", ["+BAT", "GND"]), **guard, **lamp}, {"plug": "J1 | Charger (J1)", "battery": battery, "guard": "Q1 R1", "out": "U1 U2 J3"},
+                {"+BAT": "plug > guard; guard > out", "+FUSED": both}),
+            "a bought charger in a block of its own": (
+                {**cell, "U1": ("Connector_Generic:Conn_01x03", "TP4056 module", ["+5V", "GND", "+BAT"]), **guard, **lamp}, {"usb": "J1 | 5 V (J1)", "charger": "U1", "battery": "J2 F1 Q1 R1 | 18650 (J2)", "out": "U2 J3"},
+                {"+5V": "usb > charger", "+BAT": "charger > battery; battery > out"}),
+            "a converter with its coil beside USB": (
+                {"J1": (two, "24 V", ["+24V", "GND"]), "U1": ("Logic:GATE", "BUCK", ["FB", "+24V", "SW", "+24V", "GND"]), "L1": (res, "33u", ["SW", "+5V"]),
+                 "J2": (two, "USB 5 V", ["+VBUS", "GND"]), "F2": (res, "1 A", ["+VBUS", "+5V"]), **lit},
+                {"input": "J1 | 24 V (J1)", "buck": "U1 L1", "usb": "J2 F2 | 5 V (J2)", "out": "U2 J3"}, {"+24V": "input > buck", "+5V": "usb - buck, out"}),
+            "a reserve that feeds nothing back over 100 ohms": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "R2": (res, "100", ["+5V", "+5VA"]), "U3": (reg, "ADC", ["+5VA", "GND", "REF"]), "BT1": ("Device:Battery_Cell", "CR2032", ["+COIN", "GND"]),
+                 "Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "+5VA", "+COIN"]), "R1": (res, "100k", ["GATE", "GND"]), **lit},
+                {"input": "J1 R2 | 5 V (J1)", "adc": "U3", "reserve": "BT1 Q1 R1", "out": "U2 J3"}, {"+5V": "input > out", "+5VA": "input > reserve; reserve > adc"}),
+            "a sensor whose own supply comes from nowhere": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": ("Sensor_Current:HALL", "HALL", ["+12V", "+12V", "+OUT", "+OUT", "GND", "+REF", "+5V"]), "J2": (two, "2.5 V", ["+REF", "GND"]), "J3": (two, "MOTOR", ["+OUT", "GND"])},
+                {"input": "J1 | 12 V (J1)", "sensor": "U1", "level": "J2 | 2.5 V (J2)", "motor": "J3 | | Motor (J3)"}, {"+12V": "input > sensor", "+OUT": "sensor > motor", "+REF": "sensor - level"}),
+            "two fuses side by side": (
+                {"J1": (two, "USB 5 V", ["+VBUS", "GND"]), "F0": (res, "2 A", ["+VBUS", "+5VP"]), **{ref: (res, "1 A", ["+5VP", "+5V"]) for ref in ("F1", "F2")}, **lit},
+                {"usb": "J1 F0 | 5 V (J1)", "out": "F1 F2 U2 J3"}, {"+5VP": "usb > out"}),
+            "a reserve behind a fuse that a resistor charges and a diode leads back": (
+                {"J1": (two, "13.8 V", ["+13V8", "GND"]), "J2": (two, "12 V SLA", ["+CELL", "GND"]), "F1": (res, "3 A", ["+CELL", "+FUSED"]), "R1": (res, "47", ["+13V8", "+FUSED"]), "D1": ("Device:D_Schottky", "1N5822", ["+13V8", "+FUSED"]),
+                 "U2": (reg, "REG", ["+13V8", "GND", "+5V"]), "J3": (two, "OUT", ["+5V", "GND"])},
+                {"input": "J1 | 13.8 V adapter (J1)", "reserve": "J2 F1 R1 D1 | 12 V battery (J2)", "out": "U2 J3"}, {"+13V8": "input - reserve, out"}),
+            "a fused cell that a booster and a diode lead back": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "TP4056", ["+12V", "GND", "+FUSED"]), "J2": (two, "18650", ["+CELL", "GND"]), "F1": (res, "3 A", ["+CELL", "+FUSED"]), "U3": (reg, "BOOST", ["+FUSED", "GND", "+12VB"]),
+                 "D1": ("Device:D_Schottky", "SS34", ["+12V", "+12VB"]), "U2": (reg, "REG", ["+12V", "GND", "+5V"]), "J3": (two, "OUT", ["+5V", "GND"])},
+                {"input": "J1 | 12 V adapter (J1)", "charger": "U1", "battery": "J2 F1 | 18650 (J2)", "boost": "U3 D1", "out": "U2 J3"}, {"+12V": "input - charger, boost, out", "+FUSED": "charger > battery; battery > boost"}),
+            "a diode that gives back what a motor makes when it stops": (
+                {"J1": (two, "3S PACK", ["+BAT", "GND"]), "F1": (res, "10 A", ["+BAT", "+FUSED"]), "SW1": ("Switch:SW_SPDT", "ON", ["+MOT", "+FUSED", None]), "D1": ("Device:D_Schottky", "SS54", ["+BAT", "+MOT"]), "J9": (two, "MOTOR", ["+MOT", "GND"])},
+                {"battery": "J1 | 3S battery (J1)", "fuse": "F1", "switch": "SW1 D1 | Power switch (SW1)", "motor": "J9 | | Motor (J9)"}, {"+BAT": "battery > fuse, switch", "+FUSED": "fuse > switch", "+MOT": "switch > motor"}),
+            "two plugs behind a fuse each": (joint, {"usb": "J1 | 5 V (J1)", "adapter": "J2 | 5 V adapter (J2)", "fuses": "F1 F2", "out": "U2 J3"}, {"+VBUS": "usb > fuses", "+TERM": "adapter > fuses", "+5V": "fuses > out"}),
+        })
+
+    def test_a_battery_is_charged_over_whatever_limits_or_switches_the_current(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        diode, res, reg, fet, cell = "Device:D_Schottky", "Device:R", "Regulator_Linear:REG", "Transistor_FET:Q_NMOS", "Device:Battery_Cell"
+        pack, lamp = {"J2": (two, "LEAD ACID", ["+BAT", "GND"]), "J9": (two, "LAMP", ["+BAT", "GND"])}, "J9 | | Lamp (J9)"
+        plug, store = {"J1": (two, "14 V", ["+14V", "GND"]), **pack}, {"battery": "J2 | 12 V battery (J2)", "lamp": lamp}
+        charged = {"+BAT": "charger > battery; battery > lamp"}
+        starter = {"J1": (two, "STARTER", ["+START", "GND"]), "K1": ("Relay:SPST", "RELAY", ["ON", "GND", "+START", "+BAT"]), "J3": (two, "ON", ["ON", "GND"])}
+        camper = {"starter": "J1 | Starter battery (J1)", "relay": "K1 J3 | Ignition (J3)", "second": "J2 | Second battery (J2)", "lamp": lamp}
+        cases = {
+            "a fuse": ({**plug, "F1": (res, "2 A", ["+14V", "+BAT"])}, {"charger": "J1 F1 | 14 V adapter (J1)", **store}, charged),
+            "a resistor of 68 ohm": ({**plug, "R1": (res, "68", ["+14V", "+BAT"])}, {"charger": "J1 R1 | 14 V adapter (J1)", **store}, charged),
+            "a fuse and a switch": ({**plug, "F1": (res, "2 A", ["+14V", "+14F"]), "SW1": ("Switch:SW_SPDT", "ON", ["+BAT", "+14F", None])}, {"charger": "J1 F1 SW1 | 14 V adapter (J1)", **store}, charged),
+            "a resistor and a diode with a net between that is no supply": ({**plug, "R1": (res, "68", ["+14V", "MID"]), "D1": (diode, "1N4007", ["+BAT", "MID"])}, {"charger": "J1 R1 D1 | 14 V adapter (J1)", **store}, charged),
+            "a diode and a resistor in a block of their own": (
+                {**plug, "D1": (diode, "SB540", ["+CHG", "+14V"]), "R1": (res, "4R7", ["+CHG", "+BAT"])}, {"input": "J1 | 14 V adapter (J1)", "charger": "D1 R1", **store}, {"+14V": "input > charger", **charged}),
+            "a transistor, a resistor that measures and a diode": (
+                {**plug, "Q1": (fet, "FET", ["DRV", "+14V", "MID"]), "R1": (res, "1R5", ["MID", "SENSE"]), "D1": (diode, "SS34", ["+BAT", "SENSE"]), "R2": (res, "10k", ["+14V", "DRV"])},
+                {"input": "J1 | 14 V adapter (J1)", "charger": "Q1 R1 R2 D1", **store}, {"+14V": "input > charger", **charged}),
+            "a regulator and a fuse": ({"J1": (two, "20 V", ["+20V", "GND"]), "U1": (reg, "REG", ["+20V", "GND", "+14V"]), "F1": (res, "2 A", ["+14V", "+BAT"]), **pack},
+                                       {"input": "J1 | 20 V adapter (J1)", "charger": "U1 F1", **store}, {"+20V": "input > charger", **charged}),
+            "a solar cell, a diode and a fuse": (
+                {"BT2": ("Device:Solar_Cell", "18 V 10 W", ["+SUN", "GND"]), "D1": (diode, "SB540", ["+SUND", "+SUN"]), "F1": (res, "5 A", ["+SUND", "+BAT"]), **pack},
+                {"panel": "BT2", "charger": "D1 F1", **store}, {"+SUN": "panel > charger", **charged}),
+            "a charger's plug with a line for the thermistor": (
+                {"BT1": (cell, "18650", ["+BAT", "GND"]), "TH1": (res, "10k", ["NTC", "GND"]), "J1": (three, "CHARGER", ["+BAT", "NTC", "GND"]), "J9": pack["J9"]},
+                {"charger": "J1 | 8.4 V charger (J1)", "battery": "BT1 TH1", "lamp": lamp}, charged),
+            "two modules that may take their supply as well as give it, before the charger": (
+                {"U5": (three, "PD TRIGGER", ["+12V", "PG", "GND"]), "U6": (three, "SOLAR", ["+12V", "STAT", "GND"]), "R1": (res, "10k", ["PG", "STAT"]), "U3": (reg, "REG", ["+12V", "GND", "+5V"]),
+                 "U1": (five, "TP4056", ["+5V", "GND", "+BAT", None, None]), "BT1": (cell, "18650", ["+BAT", "GND"]), "J9": pack["J9"]},
+                {"inputs": "U5 U6 R1", "reg": "U3", "charger": "U1", "battery": "BT1", "lamp": lamp}, {"+12V": "inputs - reg", "+5V": "reg > charger", **charged}),
+            "the same two before a charger that is a chip": (
+                {"U5": (three, "PD TRIGGER", ["+12V", "PG", "GND"]), "U6": (three, "SOLAR", ["+12V", "STAT", "GND"]), "R1": (res, "10k", ["PG", "STAT"]), "U1": (reg, "TP4056", ["+12V", "GND", "+BAT"]),
+                 "BT1": (cell, "18650", ["+BAT", "GND"]), "J9": pack["J9"]},
+                {"inputs": "U5 U6 R1", "charger": "U1", "battery": "BT1", "lamp": lamp}, {"+12V": "inputs - charger", **charged}),
+            "the battery feeds what a resistor of its own leads on": (
+                {**pack, "R1": (res, "10", ["+BAT", "+LOGIC"]), "U1": (reg, "REG", ["+LOGIC", "GND", "+5V"]), "J8": (two, "FAN", ["+5V", "GND"])},
+                {"battery": store["battery"], "filter": "R1", "reg": "U1 J8 | | Fan (J8)", "lamp": lamp}, {"+BAT": "battery > filter, lamp", "+LOGIC": "filter > reg"}),
+            "another battery that feeds nothing else, over a relay": (
+                {**starter, **pack}, camper, {"+START": "starter > relay", "+BAT": "relay > second; second > lamp"}),
+            "another battery over two fuses and a relay": (
+                {**starter, "F1": (res, "30 A", ["+START", "+STF"]), "K1": ("Relay:SPST", "RELAY", ["ON", "GND", "+STF", "+BAT"]), "J2": (two, "SECOND", ["+SEC", "GND"]), "F2": (res, "30 A", ["+SEC", "+BAT"]), "J9": pack["J9"]},
+                {**camper, "starter": "J1 F1 | Starter battery (J1)", "second": "J2 F2 | Second battery (J2)"}, {"+STF": "starter > relay", "+BAT": "relay > second; second > lamp"}),
+            "nobody knows which of two batteries charges the other when both feed something": (
+                {**starter, "J8": (two, "WINCH", ["+START", "GND"]), **pack}, {**camper, "winch": "J8 | | Winch (J8)"}, {"+START": "starter - relay, winch", "+BAT": "second - relay, lamp"}),
+            "a plug of a battery pack for the load as well as for the charger": (
+                {"J1": (two, "CELLS", ["+BAT", "GND"]), "F1": (res, "15 A", ["+BAT", "+PACK"]), "J2": (two, "PACK", ["+PACK", "GND"])},
+                {"cells": "J1 F1 | 3S cells (J1)", "plug": "J2 | Load or charger (J2) | Load or charger (J2)"}, {"+PACK": "cells > plug"}),
+        }
+        self.check_arrows(cases)
+
+    def test_what_takes_its_supply_from_the_board_is_no_source_of_it(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        res, reg, chip, nano, switch = "Device:R", "Regulator_Linear:REG", "Logic:GATE", "MCU_Module:NANO", "Power_Management:LOAD"
+        flow, logic = {"J3": (three, "FLOW", ["+5V", "PULSE", "GND"])}, {"U2": (chip, "CHIP", ["PULSE", "B", "OUT", "+5V", "GND"]), "R1": (res, "10k", ["B", "GND"])}
+        host = {**flow, **logic, "J1": (three, "HOST", ["+5V", "OUT", "GND"])}
+        blocks = {"sensor": "J3 | Flow sensor (J3)", "logic": "U2 R1"}
+        source = {"J8": (two, "24 V", ["+24V", "GND"]), "J3": (three, "PROXIMITY SWITCH", ["+24F", "COUNT", "GND"]), "U1": (reg, "REG", ["+24F", "GND", "+5V"]), "R1": (res, "10k", ["+5V", "COUNT"]),
+                  "U2": (chip, "CHIP", ["COUNT", "B", "OUT", "+5V", "GND"]), "R2": (res, "10k", ["B", "OUT"])}
+        cases = {
+            "a sensor beside the plug of the board that reads it, which stands in out only": (host, {**blocks, "host": "J1 | | Measurement (J1)"}, {"+5V": "sensor - logic, host"}),
+            "the same plug, whose text says that it brings the supply": (host, {**blocks, "host": "J1 | 5 V of the controller (J1) | Measurement (J1)"}, {"+5V": "host > sensor, logic"}),
+            "a microphone of two wires beside the plug of the recorder, which alone can bring the supply": (
+                {"J1": (two, "MIC", ["MIC", "GND"]), "R1": (res, "2k2", ["+3V3", "MIC"]), "U1": (chip, "AMP", ["MIC", "FB", "OUT", "+3V3", "GND"]), "R2": (res, "100k", ["FB", "OUT"]), "J2": (three, "OUT", ["+3V3", "OUT", "GND"])},
+                {"mic": "J1 R1 | Microphone (J1)", "amp": "U1 R2", "out": "J2 | | Amplified signal (J2)"}, {"+3V3": "out > mic, amp"}),
+            "a sensor with a range of volts in its text behind a regulator": (
+                {"J8": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J3": (three, "PRESSURE", ["+5V", "PULSE", "GND"]), **logic, "J4": (two, "OUT", ["OUT", "GND"])},
+                {"input": "J8 | 12 V (J8)", "reg": "U1", "sensor": "J3 | Pressure sensor, 0.5-4.5 V (J3)", "logic": "U2 R1 J4 | | Alarm (J4)"}, {"+12V": "input > reg", "+5V": "reg > sensor, logic"}),
+            "a sensor behind a polyfuse that is not called F": (
+                {**source, "PTC1": ("Device:Polyfuse", "500 mA", ["+24V", "+24F"])}, {"input": "J8 PTC1 | 24 V (J8)", "sensor": "J3 | Proximity switch (J3)", "reg": "U1", "logic": "U2 R1 R2"}, {"+24F": "input > sensor, reg", "+5V": "reg > logic"}),
+            "a sensor behind a circuit breaker whose letters are those of a capacitor": (
+                {**source, "CB1": ("Device:CircuitBreaker_1P", "2 A", ["+24V", "+24F"])}, {"input": "J8 CB1 | 24 V (J8)", "sensor": "J3 | Proximity switch (J3)", "reg": "U1", "logic": "U2 R1 R2"}, {"+24F": "input > sensor, reg", "+5V": "reg > logic"}),
+            "a sensor behind a part that nobody knows": (
+                {**source, "X1": ("Test:UNKNOWN", "GUARD", ["+24V", "+24F"])}, {"input": "J8 X1 | 24 V (J8)", "sensor": "J3 | Proximity switch (J3)", "reg": "U1", "logic": "U2 R1 R2"}, {"+24F": "sensor - input, reg", "+5V": "reg > logic"}),
+            "a socket for a USB device behind a power switch": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (switch, "SWITCH", ["+5V", "GND", "+VBUS", "EN"]), "J2": ("Connector:USB_B", "DEVICE", ["+VBUS", "DATA", "GND"]), "J3": (three, "HOST", ["EN", "DATA", "GND"])},
+                {"input": "J1 | 5 V (J1)", "switch": "U1", "device": "J2 | Device (J2) | Device (J2)", "host": "J3 | Host (J3) | Host (J3)"}, {"+5V": "input > switch", "+VBUS": "switch > device"}),
+            "a pin that is held high, a trimmer and the coil of a relay beside the only part that can give the supply": (
+                {"J8": (two, "5 V", ["+5V", "GND"]), "X1": ("Test:UNKNOWN", "BOOST", ["+5V", "+12V"]), "U2": (switch, "SWITCH", ["+5V", "GND", "+5VS", "+12V"]), "RV1": ("Test:UNKNOWN", "10k", ["+12V", "TAP"]),
+                 "K1": ("Relay:SPST", "RELAY", ["+12V", "TAP", "A", "B"]), "J2": (five, "OUT", ["+5VS", "TAP", "A", "B", "GND"])},
+                {"input": "J8 | 5 V (J8)", "boost": "X1", "switch": "U2", "trim": "RV1", "relay": "K1", "out": "J2 | | Out (J2)"}, {"+5V": "input > boost, switch", "+5VS": "switch > out", "+12V": "boost > switch, trim, relay"}),
+            "a board that a module for the mains feeds": (
+                {"J1": (two, "MAINS", ["L", "N"]), "PS1": ("Converter_ACDC:HLK", "HLK-PM01", ["L", "N", "+5V", "GND"]), "A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "PULSE"]), **flow},
+                {"mains": "J1 | Mains (J1)", "module": "PS1", "board": "A1", "sensor": "J3 | Flow sensor (J3)"}, {"+5V": "module > board, sensor"}),
+            "a board on its own USB port whose input pin feeds a converter": (
+                {"A1": (nano, "NANO", ["+VSYS", None, "+3V3", "GND", "IO"]), "U1": (reg, "BOOST", ["+VSYS", "GND", "+12V"]), "J3": (three, "STRIP", ["+12V", "IO", "GND"])},
+                {"board": "A1", "boost": "U1", "strip": "J3 | | LED strip (J3)"}, {"+VSYS": "board > boost", "+12V": "boost > strip"}),
+        }
+        with mock.patch.dict(SYMBOLS, {"Device:Polyfuse": SYMBOLS["Device:R"], "Device:CircuitBreaker_1P": SYMBOLS["Device:R"], "Test:UNKNOWN": SYMBOLS["Device:R"]}):
+            self.check_arrows(cases)
+
+    def test_small_circuits_of_which_each_needs_a_rule_of_its_own(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        res, diode, reg, chip, fet, cell, switch = "Device:R", "Device:D_Schottky", "Regulator_Linear:REG", "Logic:GATE", "Transistor_FET:Q_NMOS", "Device:Battery_Cell", "Switch:SW_SPDT"
+        flow, bus = (three, "FLOW", ["+5V", "PULSE", "GND"]), (three, "BUS", ["+5V", "OUT", "GND"])
+        logic = {"U2": (chip, "CHIP", ["PULSE", "B", "OUT", "+5V", "GND"]), "R1": (res, "10k", ["B", "GND"])}
+        select = {"J1": (two, "12 V", ["+12V", "GND"]), "U3": (reg, "REG", ["+12V", "GND", "+5V"]), "SW1": (switch, "SELECT", ["+5V", "+BAT", None]), "J2": (two, "18650", ["+BAT", "GND"])}
+        choice = {"input": "J1 U3 | 12 V (J1)", "switch": "SW1", "cell": "J2 | Battery (J2)"}
+        cases = {
+            "a shunt with pins for measuring": (
+                {"J1": (two, "24 V", ["+24V", "GND"]), "RS1": ("Test:SHUNT", "5m", ["+24V", "SP", "SN", "+24VM"]), "U1": (chip, "MONITOR", ["SP", "SN", "ALERT", "+24V", "GND"]), "J2": (three, "DRIVER", ["+24VM", "ALERT", "GND"]),
+                 "J3": (three, "BRAKE", ["+24VM", "ALERT", "GND"])}, {"input": "J1 | 24 V (J1)", "sense": "RS1 U1", "driver": "J2 | | Driver (J2)", "brake": "J3 | | Brake (J3)"}, {"+24V": "input > sense", "+24VM": "sense > driver, brake"}),
+            "a switch with a lamp in it": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "SW1": ("Test:LIT", "ON", ["+12V", "+12VS", "+12VS", "LAMP"]), "R9": (res, "1k", ["LAMP", "GND"]), "J2": (three, "FAN", ["+12VS", "PWM", "GND"]), "J3": (three, "CONTROL", ["+12VS", "PWM", "GND"])},
+                {"input": "J1 | 12 V (J1)", "switch": "SW1 R9", "fan": "J2 | | Fan (J2)", "control": "J3 | Control (J3)"}, {"+12V": "input > switch", "+12VS": "switch > fan, control"}),
+            "a sensor beside a bus": ({"J3": flow, **logic, "J5": bus}, {"sensor": "J3 | Flow sensor (J3)", "logic": "U2 R1", "bus": "J5 | Bus (J5) | Bus (J5)"}, {"+5V": "bus - sensor, logic"}),
+            "a sensor whose text gives its range beside a bus": ({"J3": flow, **logic, "J5": bus}, {"sensor": "J3 | Pressure, 0.5-4.5 V (J3)", "logic": "U2 R1", "bus": "J5 | Bus (J5) | Bus (J5)"}, {"+5V": "bus - sensor, logic"}),
+            "a socket for USB beside a sensor": ({"J3": flow, **logic, "J9": ("Connector:USB_C_Receptacle", "USB", ["+5V", "OUT", "GND"])}, {"sensor": "J3 | Flow sensor (J3)", "logic": "U2 R1", "usb": "J9 | USB (J9)"}, {"+5V": "usb > sensor, logic"}),
+            "a plug with two supplies of which its text names one": (
+                {"J8": (two, "12 V", ["+12V", "GND"]), "J1": (five, "CONTROLLER", ["+12V", "+5V", "PULSE", "OUT", "GND"]), **logic, "J4": (two, "LAMP", ["+12V", "LOW"]), "Q1": (fet, "FET", ["OUT", "LOW", "GND"])},
+                {"input": "J8 | 12 V (J8)", "control": "J1 | 5 V and signals (J1)", "logic": "U2 R1", "lamp": "Q1 J4 | | Lamp (J4)"}, {"+12V": "input > control, lamp", "+5V": "control > logic"}),
+            "a socket for a USB device behind a switch at VBUS": (
+                {"J1": (two, "5 V", ["VBUS", "GND"]), "U1": ("Power_Management:LOAD", "SWITCH", ["VBUS", "GND", "+DEVICE", "EN"]), "J2": ("Connector:USB_B", "DEVICE", ["+DEVICE", "DATA", "GND"]), "J3": (three, "HOST", ["EN", "DATA", "GND"])},
+                {"input": "J1 | 5 V (J1)", "switch": "U1", "device": "J2 | Device (J2) | Device (J2)", "host": "J3 | Host (J3) | Host (J3)"}, {"VBUS": "input > switch", "+DEVICE": "switch > device"}),
+            "a computer at the output of a regulator for 12 V": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J2": ("Connector:USB_B", "COMPUTER", ["+5V", "PULSE", "GND"]), **logic, "J3": (two, "OUT", ["OUT", "GND"])},
+                {"input": "J1 | 12 V (J1)", "reg": "U1", "usb": "J2 | Computer (J2) | Computer (J2)", "logic": "U2 R1 J3 | | Alarm (J3)"}, {"+12V": "input > reg", "+5V": "reg - usb, logic"}),
+            "a thermistor and a diode that holds what it gives below a supply": (
+                {"J1": (two, "12 V", ["+12V", "GND"]), "TH1": (res, "10k", ["+12V", "SENSE"]), "R2": (res, "10k", ["SENSE", "GND"]), "D1": (diode, "CLAMP", ["+3V3", "SENSE"]), "U1": (chip, "CHIP", ["SENSE", "A", "B", "+3V3", "GND"]),
+                 "J2": (five, "HOST", ["+3V3", "A", "B", None, "GND"])}, {"input": "J1 | 12 V (J1)", "sense": "TH1 R2 D1", "logic": "U1", "host": "J2 | Host (J2)"}, {"+12V": "input > sense", "+3V3": "host > sense, logic"}),
+            "two transistors between a supply above ground and one below": (
+                {"J1": (two, "15 V", ["+15V", "GND"]), "J2": (two, "-15 V", ["-15V", "GND"]), "Q1": (fet, "NPN", ["DRIVE", "+15V", "OUT"]), "Q2": (fet, "PNP", ["DRIVE", "-15V", "OUT"]), "J3": (two, "SPEAKER", ["OUT", "GND"]),
+                 "J4": (two, "INPUT", ["DRIVE", "GND"])}, {"plus": "J1 | +15 V (J1)", "minus": "J2 | -15 V (J2)", "stage": "Q1 Q2 J4 | Input (J4)", "speaker": "J3 | | Speaker (J3)"}, {"+15V": "plus > stage", "-15V": "minus > stage"}),
+            "a resistor and a ferrite bead in a row": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "R9": (res, "22", ["+5V", "FILTERED"]), "FB1": (res, "600R", ["FILTERED", "+5VA"]), "J3": (three, "MIC", ["+5VA", "PULSE", "GND"]), "U2": (chip, "AMP", ["PULSE", "B", "OUT", "+5VA", "GND"]),
+                 "R1": (res, "10k", ["B", "GND"])}, {"input": "J1 | 5 V (J1)", "filter": "R9 FB1", "mic": "J3 | Microphone (J3)", "amp": "U2 R1"}, {"+5V": "input > filter", "+5VA": "filter > mic, amp"}),
+            "a module of signals and a display, of which nobody knows which brings the supply": (
+                {"A1": ("Test:MODULE", "SENSOR BOARD", ["+3V3", "PULSE", "B", "GND"]), "J2": (three, "DISPLAY", ["+3V3", "PULSE", "GND"])}, {"module": "A1", "display": "J2 | | Display (J2)"}, {"+3V3": "module - display"}),
+            "a battery at a switch whose other side feeds a chip": (
+                {**select, "U1": (chip, "LOGIC", ["A", "B", None, "+5V", "GND"]), "J3": (three, "KEYS", ["A", "B", "GND"])}, {**choice, "logic": "U1 J3 | Keys (J3)"}, {"+5V": "input - switch, logic", "+BAT": "cell > switch"}),
+            "a battery at a switch whose other side feeds another supply": (
+                {**select, "F1": (res, "1 A", ["+5V", "+5F"]), "U1": (reg, "REG", ["+5F", "GND", "+3V3"])}, {**choice, "reg": "F1 U1"}, {"+5V": "input - switch, reg", "+BAT": "cell > switch"}),
+            "two batteries that a switch joins": (
+                {"BT1": (cell, "LiFePO4", ["+BAT", "GND"]), "F1": (res, "10 A", ["+BAT", "+FUSED"]), "SW1": (switch, "JOIN", ["+FUSED", "+SECOND", None]), "BT2": (cell, "LEAD", ["+SECOND", "GND"]), "J1": (two, "INVERTER", ["+FUSED", "GND"])},
+                {"first": "BT1", "join": "F1 SW1", "second": "BT2", "out": "J1 | | Inverter (J1)"}, {"+BAT": "first > join", "+FUSED": "join > out", "+SECOND": "second > join"}),
+        }
+        box = "(rectangle (start -2.54 2.54) (end 2.54 -2.54) STYLE)"
+        with mock.patch.dict(SYMBOLS, {"Test:SHUNT": ([("1", PASSIVE, 0, 5.08, 270), ("2", PASSIVE, 5.08, 2.54, 180), ("3", PASSIVE, 5.08, -2.54, 180), ("4", PASSIVE, 0, -5.08, 90)], box),
+                                       "Test:LIT": ([("1", PASSIVE, -5.08, 0, 0), ("2", PASSIVE, 5.08, 0, 180), ("3", PASSIVE, 0, 5.08, 270, "A"), ("4", PASSIVE, 0, -5.08, 90, "K")], box),
+                                       "Test:MODULE": ([("1", PASSIVE, -5.08, 2.54, 0, "3V"), ("2", "bidirectional", -5.08, 0, 0, "SDA"), ("3", "bidirectional", -5.08, -2.54, 0, "SCL"), ("4", "power_in", 0, -5.08, 90, "GND")], box),
+                                       "Connector:USB_C_Receptacle": ([("A4", PASSIVE, 5.08, 2.54, 180, "VBUS"), ("A6", "bidirectional", 5.08, 0, 180, "D+"), ("A1", PASSIVE, 0, -5.08, 90, "GND")], box)}):
+            self.check_arrows(cases)
+
+    def test_what_comes_in_as_a_signal_and_goes_on_to_a_supply(self) -> None:
+        """A diode from there to a supply may lead it in or only hold the signal below the supply."""
+        two, three = "Connector_Generic:Conn_01x02", "Connector_Generic:Conn_01x03"
+        res, diode, pair, reg, nano = "Device:R", "Device:D_Schottky", "Diode:BAT54S", "Regulator_Linear:REG", "MCU_Module:NANO"
+        board = {"A1": (nano, "NANO", [None, "+5V", None, "GND", "SIG"])}
+        sensor, clamp = (three, "SENSOR", ["+5V", "SIG", "GND"]), (diode, "CLAMP", ["+5V", "SIG"])
+        behind = {"U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J2": (two, "OUT", ["+5V", "GND"])}
+        gauge = {"R8": (res, "100k", ["RAW", "SENSE"]), "R9": (res, "10k", ["SENSE", "GND"]), "U9": ("Logic:GATE", "GAUGE", ["SENSE", "A", "A", "+12V", "GND"])}
+        inlet, place = {**board, "J1": (two, "INPUT", ["RAW", "GND"]), "J9": (two, "LAMP", ["+5V", "GND"])}, {"input": "J1", "board": "A1", "lamp": "J9 | | Lamp (J9)"}
+        cases = {
+            "a diode at the wire of a sensor": ({**board, "J3": sensor, "D1": clamp}, {"board": "A1", "sensor": "J3 D1 | Sensor (J3)"}, {"+5V": "board > sensor"}),
+            "two in one part": ({**board, "J3": sensor, "D1": (pair, "CLAMP", ["GND", "+5V", "SIG"])}, {"board": "A1", "sensor": "J3 D1 | Sensor (J3)"}, {"+5V": "board > sensor"}),
+            "beside the plug of a host": ({"J1": (three, "HOST", ["+5V", "OUT", "GND"]), "J3": sensor, "D1": (pair, "CLAMP", ["GND", "+5V", "SIG"]), "R1": (res, "1k", ["SIG", "OUT"])},
+                                          {"sensor": "J3 D1 R1 | Sensor (J3)", "host": "J1 | Host (J1) | Host (J1)"}, {"+5V": "sensor - host"}),
+            "at a button": ({**board, "SW1": ("Switch:PUSH", "BUTTON", ["SIG", "GND"]), "D1": clamp}, {"board": "A1", "button": "SW1 D1 | Button (SW1)"}, {"+5V": "board > button"}),
+            "at the thermistor of a battery": (
+                {"J2": (three, "BATTERY", ["+BAT", "TH", "GND"]), "U1": (reg, "REG", ["+BAT", "GND", "+3V3"]), "D1": (pair, "CLAMP", ["GND", "+3V3", "TH"]), "R1": (res, "10k", ["+3V3", "TH"]), "J1": (three, "LOAD", ["+3V3", "TH", "GND"])},
+                {"battery": "J2 D1 R1 | Battery (J2)", "reg": "U1", "load": "J1 | | Load (J1)"}, {"+BAT": "battery > reg", "+3V3": "reg > battery, load"}),
+            "at a plug that brings another supply": (
+                {"A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "SIG"]), "J3": sensor, "D1": (diode, "CLAMP", ["+3V3", "SIG"])}, {"board": "A1", "sensor": "J3 D1 | 5 V and signal (J3)"},
+                {"+5V": "sensor > board", "+3V3": "board > sensor"}),
+            "two in one part at an input for a signal of 5 V": (
+                {**board, "J3": (two, "IN", ["SIG", "GND"]), "D1": (pair, "CLAMP", ["GND", "+5V", "SIG"])}, {"board": "A1", "input": "J3 D1 | 5 V input (J3)"}, {"+5V": "board > input"}),
+            "beside a module whose pins tell nothing": (
+                {"U1": (three, "SUPPLY", ["+5V", "OUT", "GND"]), "J3": (two, "SENSOR", ["SIG", "GND"]), "D1": clamp, "U2": ("Logic:GATE", "CHIP", ["SIG", "A", "A", "+5V", "GND"])},
+                {"module": "U1", "sensor": "J3 D1 | Sensor (J3)", "logic": "U2"}, {"+5V": "module > sensor, logic"}),
+            "what alone can give the supply": (
+                {"J1": (two, "IN", ["RAW", "GND"]), "D1": (diode, "SS34", ["+12V", "RAW"]), **gauge, **behind}, {"input": "J1 D1 R8 R9 U9 | Input (J1)", "reg": "U1 J2 | | 5 V (J2)"}, {"+12V": "input > reg", "+5V": ""}),
+            "the same behind a fuse, beside a transistor of another block": (
+                {"J1": (two, "BELL", ["RAW", "GND"]), "F1": (res, "1 A", ["RAW", "FUSED"]), "D1": (diode, "1N4007", ["+12V", "FUSED"]), **gauge, **behind, "Q1": ("Transistor_FET:Q_NMOS", "FET", ["DRIVE", "+12V", "CHIME"]),
+                 "J3": (three, "CHIME", ["CHIME", "DRIVE", "GND"])}, {"input": "J1 F1 D1 R8 R9 U9 | Doorbell wires (J1)", "reg": "U1 J2 | | 5 V (J2)", "chime": "Q1 J3 | | Chime (J3)"}, {"+12V": "input > reg, chime"}),
+            "what nothing else takes but a capacitor and a lamp behind the fuse, beside the plug of a sensor": (
+                {"J1": (two, "BELL", ["RAW", "GND"]), "F1": (res, "1 A", ["RAW", "FUSED"]), "C1": ("Device:C", "100n", ["FUSED", "GND"]), "R1": (res, "4.7k", ["FUSED", "LAMP"]), "D2": (diode, "LED", ["GND", "LAMP"]),
+                 "D1": (diode, "1N4007", ["+12V", "FUSED"]), **behind, "J3": (three, "SENSOR", ["+12V", "SIG", "GND"])},
+                {"input": "J1 F1 C1 D1 R1 D2 | Doorbell wires (J1)", "reg": "U1 J2 | | 5 V (J2)", "sensor": "J3 | Sensor (J3)"}, {"+12V": "input > reg, sensor"}),
+            "a transistor that switches the supply of a probe": (
+                {"A1": (nano, "NANO", [None, None, "+3V3", "GND", "ON"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["ON", "+3V3", "FED"]), "J1": (three, "PROBE", ["FED", "SIG", "GND"]), "J2": (three, "DISPLAY", ["+3V3", "SIG", "GND"])},
+                {"board": "A1", "probe": "Q1 J1 | Soil probe (J1)", "display": "J2 | | Display (J2)"}, {"+3V3": "board > probe, display"}),
+            "a coil that feeds an antenna": (
+                {"A1": (nano, "NANO", [None, None, "+3V3", "GND", "RF"]), "J1": (two, "ANTENNA", ["ANT", "GND"]), "L1": (res, "47n", ["ANT", "+3V3"]), "C2": ("Device:C", "47p", ["ANT", "RF"])},
+                {"board": "A1", "antenna": "J1 L1 C2 | Antenna (J1)"}, {"+3V3": "board > antenna"}),
+            "two ferrite beads in a row that feed an antenna": (
+                {"A1": (nano, "NANO", [None, None, "+3V3", "GND", "RF"]), "J1": (two, "ANTENNA", ["ANT", "GND"]), "FB1": (res, "600R", ["+3V3", "MID"]), "FB2": (res, "600R", ["MID", "ANT"]), "C2": ("Device:C", "47p", ["ANT", "RF"])},
+                {"board": "A1", "antenna": "J1 FB1 FB2 C2 | Antenna (J1)"}, {"+3V3": "board > antenna"}),
+            "a fuse that feeds the plug of a sensor": (
+                {**board, "F1": (res, "0.5 A", ["+5V", "FED"]), "J3": (three, "SENSOR", ["FED", "SIG", "GND"]), "J9": (two, "LAMP", ["+5V", "GND"])},
+                {"board": "A1", "sensor": "F1 J3 | Sensor (J3)", "lamp": "J9 | | Lamp (J9)"}, {"+5V": "board > sensor, lamp"}),
+            "a fuse at a plug that says that it brings the supply": (
+                {**inlet, "F1": (res, "2 A", ["RAW", "+5V"])}, {**place, "input": "J1 F1 | 5 V adapter (J1)"}, {"+5V": "input > board, lamp"}),
+            "a fuse at a plug that does not say so, with what measures, protects or probes it": (
+                {**inlet, "F1": (res, "2 A", ["RAW", "+5V"]), "R8": gauge["R8"], "R9": gauge["R9"], "RV1": ("Device:Varistor", "MOV", ["RAW", "GND"]), "TP1": ("Connector_Generic:Conn_01x01", "TP", ["RAW"])},
+                {**place, "input": "J1 F1 R8 R9 RV1 TP1 | Input (J1)"}, {"+5V": "input > board, lamp"}),
+            "a ferrite bead, two fuses side by side and another bead there": (
+                {**inlet, "FB1": (res, "600R", ["RAW", "MID"]), "F1": (res, "2 A", ["MID", "END"]), "F2": (res, "2 A", ["MID", "END"]), "FB2": (res, "600R", ["END", "+5V"])},
+                {**place, "input": "J1 FB1 F1 F2 FB2 | Input (J1)"}, {"+5V": "input > board, lamp"}),
+            "two fuses side by side there that lead to the supply": (
+                {**inlet, "F1": (res, "2 A", ["RAW", "+5V"]), "F2": (res, "2 A", ["RAW", "+5V"])}, {**place, "input": "J1 F1 F2 | Input (J1)"}, {"+5V": "input > board, lamp"}),
+            "a coil and a capacitor there": (
+                {**inlet, "L1": (res, "10u", ["RAW", "+5V"]), "C1": ("Device:C", "10u", ["RAW", "GND"])}, {**place, "input": "J1 L1 C1 | Input (J1)"}, {"+5V": "input > board, lamp"}),
+            "a thermistor at a plug where an instrument reads it": (
+                {**inlet, "TH1": (res, "10k", ["+5V", "RAW"])}, {**place, "input": "J1 TH1 | Data logger (J1)"}, {"+5V": "board > input, lamp"}),
+        }
+        with mock.patch.dict(SYMBOLS, {"Switch:PUSH": SYMBOLS["Device:R"], pair: ([("1", PASSIVE, -7.62, 0, 0, "A"), ("2", PASSIVE, 7.62, 0, 180, "K"), ("3", PASSIVE, 0, -5.08, 90, "COM")], SYMBOLS["Diode:BAT54C"][1])}):
+            self.check_arrows(cases)
+
+    def test_many_parts_side_by_side_take_no_time(self) -> None:
+        """Every fuse more took eight times as long: each way over all of them was followed."""
+        two, res = "Connector_Generic:Conn_01x02", "Device:R"
+        fuses = [f"F{i}" for i in range(1, 9)]
+        parts = {"J1": (two, "INPUT", ["RAW", "GND"]), **{ref: (res, "2 A", ["RAW", "MID"]) for ref in fuses}, "FB1": (res, "600R", ["MID", "+5V"]), "J2": (two, "LAMP", ["+5V", "GND"])}
+        start = time.perf_counter()
+        self.check_arrows({"eight fuses": (parts, {"input": "J1 | Input (J1)", "fuses": " ".join([*fuses, "FB1"]), "lamp": "J2 | | Lamp (J2)"}, {"+5V": "fuses > lamp"})})
+        self.assertLess(time.perf_counter() - start, 5)
+
+    def test_what_a_board_a_module_and_a_charge_pump_make(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        res, diode, chip, nano, fet, usb = "Device:R", "Device:D_Schottky", "Logic:GATE", "MCU_Module:NANO", "Transistor_FET:Q_NMOS", "Connector:USB_C_Receptacle"
+        sensor = {"J3": (three, "SENSOR", ["+5V", "SIG", "GND"])}
+        meter = {"J1": (two, "12 V", ["+12V", "GND"]), "U3": (three, "METER", ["+5V", "+12V", "GND"]), **sensor}
+        place = {"input": "J1 | 12 V (J1)", "board": "A1", "meter": "U3", "sensor": "J3 | Sensor (J3)"}
+        cases = {
+            "a pin of the controller feeds a probe": (
+                {"A1": (nano, "NANO", [None, "+5V", None, "GND", "+PROBE"]), "J3": (three, "PROBE", ["+PROBE", "SIG", "GND"]), "U2": (chip, "CHIP", ["SIG", "A", "A", "+5V", "GND"])},
+                {"board": "A1", "probe": "J3 | Soil probe (J3)", "logic": "U2"}, {"+PROBE": "board > probe", "+5V": "board > logic"}),
+            "a pin of a chip feeds a probe": (
+                {"J1": (two, "3.3 V", ["+3V3", "GND"]), "U2": ("Test:TWO_SUPPLIES", "CONTROLLER", ["+3V3", "+3V3", "GND", "+PROBE", "OUT"]), "J3": (three, "PROBE", ["+PROBE", "SIG", "GND"])},
+                {"input": "J1 | 3.3 V (J1)", "logic": "U2", "probe": "J3 | Soil probe (J3)"}, {"+3V3": "input > logic", "+PROBE": "logic > probe"}),
+            "a pin of a controller at 3.3 V that only senses the 5 V of a plug": (
+                {"J1": (three, "USB", ["+5V", "DATA", "GND"]), "J2": (two, "12 V", ["+12V", "GND"]), "U1": ("Regulator_Linear:REG", "REG", ["+12V", "GND", "+3V3"]),
+                 "U2": ("Test:TWO_SUPPLIES", "CONTROLLER", ["+3V3", "+3V3", "GND", "+5V", "DATA"])},
+                {"usb": "J1 | USB (J1)", "power": "J2 U1 | 12 V (J2)", "logic": "U2"}, {"+5V": "usb > logic", "+3V3": "power > logic"}),
+            "a pin that is tied to the chip's own supply": (
+                {"U1": ("Test:TWO_SUPPLIES", "CHIP", ["+5V", "+5V", "GND", "+5V", "SIG"]), "J1": (three, "HOST", ["+5V", "SIG", "GND"])}, {"logic": "U1", "host": "J1 | Host (J1)"}, {"+5V": "host > logic"}),
+            "a module that has both supplies from the board": (
+                {"A1": (nano, "NANO", [None, "+5V", "+3V3", "GND", "A"]), "U3": (five, "LEVEL SHIFTER", ["+3V3", "A", "B", "+5V", "GND"]), "J1": (three, "STRIP", ["+5V", "B", "GND"])},
+                {"board": "A1", "shifter": "U3", "strip": "J1 | | LED strip (J1)"}, {"+5V": "board > shifter, strip", "+3V3": "board > shifter"}),
+            "a meter of 12 V beside a board that has these at VIN": ({**meter, "A1": (nano, "NANO", ["+12V", "+5V", None, "GND", "SIG"])}, place, {"+12V": "input > board, meter", "+5V": "board > meter, sensor"}),
+            "the same three pins as a converter beside a board that has nothing there": (
+                {**meter, "A1": (nano, "NANO", [None, "+5V", None, "GND", "SIG"])}, place, {"+12V": "input > meter", "+5V": "meter > board, sensor"}),
+            "a USB-C socket that feeds what is plugged in": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "J2": (usb, "KEYBOARD", ["+5V", "CC", "SIG", "GND"]), "R1": (res, "56k", ["CC", "+5V"]), "U2": (chip, "CHIP", ["SIG", "A", "A", "+5V", "GND"])},
+                {"input": "J1 | 5 V (J1)", "keyboard": "J2 R1 | Keyboard (J2)", "logic": "U2"}, {"+5V": "input > keyboard, logic"}),
+            "a plug whose text names both its supplies": (
+                {"J1": (five, "HOST", ["+5V", "+3V3", "A", "B", "GND"]), "J2": (three, "MOTION", ["+5V", "A", "GND"]), "J3": (three, "LIGHT", ["+3V3", "B", "GND"])},
+                {"host": "J1 | 5 V, 3.3 V and signals (J1) | Bus (J1)", "motion": "J2 | Motion sensor (J2)", "light": "J3 | Light sensor (J3)"}, {"+5V": "host > motion", "+3V3": "host > light"}),
+            "a display beside a chip that may hold a regulator": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": ("Test:TWO_SUPPLIES", "BRIDGE", ["+5V", "+3V3", "GND", "A", "SIG"]), "U3": (three, "DISPLAY", ["+3V3", "SIG", "GND"])},
+                {"input": "J1 | 5 V (J1)", "bridge": "U1", "display": "U3"}, {"+5V": "input > bridge", "+3V3": "bridge - display"}),
+            "a converter of two transistors that charges a battery": (
+                {"J1": (two, "SOLAR", ["+PV", "GND"]), "Q1": (fet, "FET", ["HO", "+PV", "SW"]), "Q2": (fet, "FET", ["LO", "SW", "GND"]), "L1": (res, "33u", ["SW", "+COIL"]), "RS1": (res, "10m", ["+COIL", "+BAT"]),
+                 "J2": (two, "BATTERY", ["+BAT", "GND"]), "D2": (diode, "SS34", ["+12V", "+BAT"]), "U1": (chip, "DRIVER", ["SW", "LO", "HO", "+12V", "GND"]), "J3": (two, "LOAD", ["+BAT", "GND"])},
+                {"panel": "J1 | Solar panel (J1)", "buck": "Q1 Q2 L1 RS1", "battery": "J2 | 12 V battery (J2) | 12 V battery (J2)", "driver": "D2 U1", "load": "J3 | | Load (J3)"},
+                {"+PV": "panel > buck", "+BAT": "buck > battery; battery > driver, load"}),
+            "a battery whose lower end is a supply too": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U2": ("Regulator_Linear:REG", "CHARGER", ["+5V", "GND", "+BAT"]), "J2": (two, "18650", ["+BAT", "+LOW"]), "Q1": (fet, "FET", ["DRIVE", "GND", "+LOW"]),
+                 "U1": ("Regulator_Linear:REG", "REG", ["+BAT", "GND", "+3V3"]), "J3": (three, "OUT", ["+3V3", "DRIVE", "GND"])},
+                {"charger": "J1 U2 | 5 V (J1)", "cell": "J2 Q1 | 18650 cell (J2) | 18650 cell (J2)", "reg": "U1", "out": "J3 | | Out (J3)"}, {"+BAT": "charger > cell; cell > reg", "+3V3": "reg > out"}),
+            "a supply below ground from a capacitor and two diodes": (
+                {"J1": (two, "9 V", ["+9V", "GND"]), "U1": (chip, "CLOCK", ["A", "A", "OSC", "+9V", "GND"]), "C4": ("Device:C", "22u", ["OSC", "PUMP"]), "D2": (diode, "SS14", ["GND", "PUMP"]), "D3": (diode, "SS14", ["PUMP", "-9V"]),
+                 "U2": ("Amplifier_Operational:OPAMP", "AMP", ["IN", "OUT", "OUT", "-9V", "+9V"]), "J2": (three, "AUDIO", ["IN", "OUT", "GND"])},
+                {"input": "J1 | 9 V (J1)", "pump": "U1 C4 D2 D3", "amp": "U2 J2 | Audio (J2)"}, {"+9V": "input > pump, amp", "-9V": "pump > amp"}),
+        }
+        with mock.patch.dict(SYMBOLS, {usb: ([("A4", PASSIVE, 5.08, 2.54, 180, "VBUS"), ("A5", "bidirectional", 5.08, 0, 180, "CC1"), ("A6", "bidirectional", 5.08, -2.54, 180, "D+"), ("A1", PASSIVE, 0, -5.08, 90, "GND")],
+                                             "(rectangle (start -2.54 3.81) (end 2.54 -3.81) STYLE)")}):
+            self.check_arrows(cases)
+
+    def test_a_bought_module_between_what_brings_a_supply_and_a_board(self) -> None:
+        """KiCad knows no pins of such a module: it is drawn as a connector. What works with it and its name tell what it does."""
+        two, three, five, six = "Connector_Generic:Conn_01x02", "Connector_Generic:Conn_01x03", "Connector_Generic:Conn_01x05", "Connector_Generic:Conn_02x03_Top_Bottom"
+        res, diode, reg, nano, switch, pico = "Device:R", "Device:D_Schottky", "Regulator_Linear:REG", "MCU_Module:NANO", "Switch:SW_SPDT", "MCU_Module:PICO"
+        plug, fed = {"J1": (two, "12 V", ["+12V", "GND"])}, {"A1": (nano, "NANO", ["+12V", "+5V", None, "GND", "SIG"])}
+        board, rest = {"A1": (nano, "NANO", [None, "+5V", None, "GND", "SIG"]), "J3": (three, "SENSOR", ["+5V", "SIG", "GND"])}, {"board": "A1", "sensor": "J3 | Sensor (J3)"}
+        place, module, both = {"input": "J1 | 12 V (J1)", "module": "U3", **rest}, "module > board, sensor", {"+12V": "input > module", "+5V": "module > board, sensor"}
+        mains = {"J1": (two, "MAINS", ["L", "N"]), "F1": (res, "1 A", ["L", "LF"]), "U3": (five, "HLK-5M05", ["LF", "N", "GND", "+5V", None])}
+        cases = {
+            "a converter beside a board that has the same 12 V at VIN": (
+                {**plug, **board, **fed, "U3": (three, "LM2596 MODULE", ["+5V", "+12V", "GND"])}, place, {"+12V": "input > module, board", "+5V": module}),
+            "a module of which the name tells nothing in its place": (
+                {**plug, **board, **fed, "U3": (three, "MODULE", ["+5V", "+12V", "GND"])}, place, {"+12V": "input > module, board", "+5V": "board - module, sensor"}),
+            "at the mains, in the block of their plug, with a capacitor and a varistor": (
+                {**mains, "C1": ("Device:C", "100n X2", ["LF", "N"]), "RV1": ("Device:Varistor", "MOV", ["LF", "N"]), **board}, {"mains": "J1 F1 C1 RV1 U3 | Mains (J1)", **rest}, {"+5V": "mains > board, sensor"}),
+            "at the mains, in a block of its own": ({**mains, **board}, {"mains": "J1 F1 | Mains (J1)", "module": "U3", **rest}, {"+5V": module}),
+            "at the mains, with two supplies": (
+                {**mains, "U3": (five, "DUAL SUPPLY", ["LF", "N", "GND", "+5V", "+12V"]), "J9": (two, "LAMP", ["+12V", "GND"]), **board},
+                {"mains": "J1 F1 | Mains (J1)", "module": "U3", **rest, "lamp": "J9 | | Lamp (J9)"}, {"+5V": module, "+12V": "module > lamp"}),
+            "at the mains, beside a USB socket": (
+                {**mains, "J4": (two, "5 V", ["+5V", "GND"]), "J9": (two, "LAMP", ["+5V", "GND"])}, {"mains": "J1 F1 U3 | Mains (J1)", "usb": "J4 | USB 5 V (J4)", "lamp": "J9 | | Lamp (J9)"}, {"+5V": "usb - mains, lamp"}),
+            "with a probe at a plug of its own, which the board feeds": (
+                {"U3": (five, "W1209", ["+5V", "GND", "NTCA", "NTCB", None]), "J5": (two, "PROBE", ["NTCA", "NTCB"]), **board}, {"module": "U3 J5 | Probe (J5)", **rest}, {"+5V": "board > module, sensor"}),
+            "on the cable that brings its supply": ({"J1": (three, "5 V + DATA", ["+5V", "SIG", "GND"]), "U3": (three, "RELAY MODULE", ["+5V", "SIG", "GND"])}, {"input": "J1 | 5 V supply (J1)", "module": "U3"}, {"+5V": "input > module"}),
+            "at a cell whose net the file calls a signal": (
+                {"J1": (two, "18650", ["CELL", "GND"]), "U3": (five, "5 V BOOSTER", ["CELL", "GND", "+5V", None, None]), **board}, {"cell": "J1 | 18650 (J1)", "module": "U3", **rest}, {"+5V": module}),
+            "with a switch at its enable pin": (
+                {**plug, "U3": (five, "D24V22F5", ["EN", "+12V", "GND", "+5V", None]), "SW1": (switch, "ON", ["EN", "GND", None]), **board}, {**place, "module": "U3 SW1 | Power switch (SW1)"}, both),
+            "with a resistor at its enable pin": ({**plug, "U3": (five, "D24V22F5", ["EN", "+12V", "GND", "+5V", None]), "R1": (res, "100k", ["+12V", "EN"]), **board}, {**place, "module": "U3 R1"}, both),
+            "a power bank, which may feed the board or be fed by it, and a booster behind them": (
+                {"U3": (two, "POWER BANK", ["+5V", "GND"]), "U4": (three, "MT3608", ["+5V", "+12V", "GND"]), "J5": (three, "STRIP", ["+12V", "SIG", "GND"]), **board},
+                {"module": "U3", **rest, "boost": "U4", "strip": "J5 | | Strip (J5)"}, {"+5V": "board - module, sensor, boost", "+12V": "boost > strip"}),
+            "a power bank behind a switch": (
+                {"U3": (two, "POWER BANK", ["+BANK", "GND"]), "SW1": (switch, "ON", ["+5V", "+BANK", None]), **board}, {"module": "U3", "switch": "SW1 | Power switch (SW1)", **rest},
+                {"+BANK": "module - switch", "+5V": "board - switch, sensor"}),
+            "a power bank behind a coil": (
+                {"U3": (two, "POWER BANK", ["+BANK", "GND"]), "L1": (res, "10u", ["+5V", "+BANK"]), **board}, {"module": "U3", "filter": "L1", **rest}, {"+BANK": "module - filter", "+5V": "board - filter, sensor"}),
+            "one behind a diode that lets nothing back": (
+                {"U3": (three, "RELAY MODULE", ["+5VS", "GND", None]), "D1": (diode, "SS34", ["+5VS", "+5V"]), **board}, {"path": "D1", "module": "U3", **rest}, {"+5VS": "path > module", "+5V": "board > path, sensor"}),
+            "one beside a chip with two supplies, which may be what makes the first of the second": (
+                {"U3": (three, "MODULE", ["+5V", "GND", None]), "U4": ("Test:TWO_SUPPLIES", "CHIP", ["+5V", "+3V3", "GND", "A", "OUT"]), "J9": (two, "LAMP", ["OUT", "GND"])}, {"module": "U3", "chip": "U4 J9 | | Lamp (J9)"}, {"+5V": "module - chip"}),
+            "one that is named as an output": ({"U3": (three, "RELAY MODULE", ["+5V", "GND", None]), **board}, {"module": "U3 | | Relay module (U3)", **rest}, {"+5V": "board > module, sensor"}),
+            "a charger with its cell, a switch and a booster": (
+                {"U1": (five, "TP4056 MODULE", ["+BAT", "LOW", "+OUT", "GND", None]), "J1": (two, "18650", ["+BAT", "LOW"]), "SW1": (switch, "ON", ["+OUT", "+SW", None]), "U3": (five, "MT3608", ["+SW", "GND", "+5V", "GND", None]), **board},
+                {"charger": "U1 | USB charger (U1)", "cell": "J1 | 18650 (J1) | 18650 (J1)", "module": "SW1 U3 | Power switch (SW1)", **rest}, {"+BAT": "charger <> cell", "+OUT": "charger > module", "+5V": module}),
+            "a charger with its cell that has all three supplies": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U3": (five, "TP4056 MODULE", ["+5V", "LOW", "+BAT", "+OUT", "GND"]), "J2": (two, "18650", ["+BAT", "LOW"]), "J9": (two, "LAMP", ["+OUT", "GND"])},
+                {"usb": "J1 | 5 V (J1)", "module": "U3", "cell": "J2 | 18650 (J2) | 18650 (J2)", "lamp": "J9 | | Lamp (J9)"}, {"+5V": "usb > module", "+BAT": "module > cell", "+OUT": "module > lamp"}),
+            "a charger with its cell, whose net the file calls a signal": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U3": (five, "TP4056 MODULE", ["+5V", "GND", "CELL", "+OUT", None]), "J2": (two, "18650", ["CELL", "GND"]), "J9": (two, "LAMP", ["+OUT", "GND"])},
+                {"usb": "J1 | 5 V (J1)", "module": "U3", "cell": "J2 | 18650 (J2) | 18650 (J2)", "lamp": "J9 | | Lamp (J9)"}, {"+5V": "usb > module", "+OUT": "module > lamp"}),
+            "one that protects a battery behind a fuse": (
+                {"J1": (two, "3S PACK", ["+CELL", "LOW"]), "F1": (res, "5 A", ["+CELL", "+PACK"]), "U1": (five, "3S BMS", ["+PACK", "LOW", "+12V", "GND", None]), "J2": (two, "12.6 V CHARGER", ["+12V", "GND"]), "J9": (two, "LAMP", ["+12V", "GND"])},
+                {"pack": "J1 F1 | 3S battery pack (J1) | 3S battery pack (J1)", "guard": "U1", "charger": "J2 | 12.6 V charger (J2)", "lamp": "J9 | | Lamp (J9)"}, {"+PACK": "guard <> pack", "+12V": "charger > guard; guard > lamp"}),
+            "one that protects a battery, which a plug behind it charges": (
+                {"J1": (five, "3S PACK", ["LOW", "B1", "B2", "+PACK", None]), "U1": (six, "BMS 3S", ["LOW", "B1", "B2", "+PACK", "+12V", "GND"]), "J2": (two, "12.6 V CHARGER", ["+CHG", "GND"]), "D1": (diode, "SS54", ["+12V", "+CHG"]),
+                 "J9": (two, "LAMP", ["+12V", "GND"])},
+                {"pack": "J1 | 3S Li-ion battery (J1) | 3S Li-ion battery (J1)", "guard": "U1", "charger": "J2 D1 | 12.6 V charger (J2)", "lamp": "J9 | | Lamp (J9)"}, {"+PACK": "guard <> pack", "+12V": "charger > guard; guard > lamp"}),
+            "a board that charges its cell from its own USB socket": (
+                {"A1": (pico, "PICO", ["+VBUS", "+VSYS", "+3V3", "GND", "SIG"]), "U1": (reg, "TP4056", ["+VBUS", "GND", "+BAT"]), "J1": (two, "LIPO", ["+BAT", "GND"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["+VBUS", "+VSYS", "+BAT"]),
+                 "J3": (three, "SENSOR", ["+3V3", "SIG", "GND"])},
+                {"charger": "U1", "cell": "J1 | LiPo battery (J1)", "switch": "Q1", **rest}, {"+VBUS": "board > charger, switch", "+BAT": "charger > cell; cell > switch", "+VSYS": "switch > board", "+3V3": "board > sensor"}),
+            "a jumper of three pins that chooses a supply": (
+                {"J1": (two, "5 V", ["+5V", "GND"]), "U1": (reg, "REG", ["+5V", "GND", "+3V3"]), "J2": (three, "VOLTAGE", ["+5V", "+TARGET", "+3V3"]), "U2": ("Logic:GATE", "LOGIC", ["A", "A", "OUT", "+3V3", "GND"]),
+                 "J4": (three, "TARGET", ["+TARGET", "OUT", "GND"])},
+                {"input": "J1 | 5 V (J1)", "reg": "U1", "jumper": "J2 | Voltage (J2)", "logic": "U2", "target": "J4 | Target board (J4) | Target board (J4)"},
+                {"+5V": "input > reg, jumper", "+3V3": "reg > jumper, logic", "+TARGET": "jumper > target"}),
+        }
+        with mock.patch.dict(SYMBOLS, {pico: ([("40", "power_out", -7.62, 2.54, 0, "VBUS"), ("39", "power_in", -7.62, 0, 0, "VSYS"), ("36", "power_out", 7.62, 2.54, 180, "3V3"), ("3", "power_in", 0, -7.62, 90, "GND"),
+                                               ("1", "bidirectional", 7.62, 0, 180, "GPIO0")], "(rectangle (start -5.08 5.08) (end 5.08 -5.08) STYLE)")}):
+            self.check_arrows(cases)
+
+    def test_a_switch_on_the_board_brings_no_supply_in(self) -> None:
+        parts = {"J1": ("Connector_Generic:Conn_01x02", "12 V", ["+12V", "GND"]), "SW1": ("Device:R", "ON", ["+12V", "+12VS"]), "J2": ("Connector_Generic:Conn_01x02", "LAMP", ["+12VS", "GND"])}
+        blocks = [{"id": "input", "title": "Input", "in": ["12 V (J1)", "Power switch (SW1)"], "parts": ["J1", "SW1"]}, {"id": "lamp", "title": "Lamp", "out": ["Lamp (J2)"], "parts": ["J2"]}]
+        design = draw.read_design(make_project(self.tmp, parts))
+        self.assertEqual(draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Lamp", "blocks": blocks}), design), "en").supplying(), ("12 V (J1)", "Lamp (J2)"))
+
+    def test_the_words_that_say_that_a_plug_brings_a_supply(self) -> None:
+        plug, chip = "Connector_Generic:Conn_01x03", "Logic:GATE"
+        parts = {"J1": (plug, "PLUG", ["+5V", "SIG", "GND"]), "U1": (chip, "CHIP", ["SIG", "A", "B", "+5V", "GND"]), "J2": (plug, "OTHER", ["A", "B", "GND"])}
+        design = draw.read_design(make_project(self.tmp, parts))
+        def one_of(text: str, out: str = "", value: str = "PLUG") -> bool:
+            design.parts["J1"].value = value
+            blocks = [{"id": "one", "title": "One", "in": [f"{text} (J1)"] if text else [], "out": [f"{out} (J1)"] if out else [], "parts": ["J1"]}, {"id": "two", "title": "Two", "parts": ["U1", "J2"]}]
+            return "J1" in draw.suppliers(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Words", "blocks": blocks}), design))[0]
+        for text in ("5 V", "+5V", "3.3 V DC", "5 V and PWM", "5 V and PWM of the controller", "PWM, 5 V", "24V/CAN", "Power", "Power supply", "USB power", "Mains power", "12 V adapter", "Wall adapter", "Adapter", "Charger", "8.4 V charger",
+                     "Battery charger", "전원", "5 V 전원과 신호", "컨트롤러의 5 V", "외부 전원", "어댑터", "배터리 충전기", "5 V from the main board", "Plug of the charger", "24 V AC transformer", "변압기",
+                     "5 V in", "5 V in, I2C", "DC 5 V", "DC 5 V, PWM", "Power supply 5 V", "Power supply 24 V DC and CAN", "직류 12 V", "전원 5 V"):
+            with self.subTest(text):
+                self.assertTrue(one_of(text))
+        for text in ("", "Bus", "SD card adapter", "5 V sensor", "Pressure sensor, 0.5-4.5 V", "Motor power", "Battery charger status", "USB", "Sensor supply", "3.3 V side", "FAN 12V", "Main board", "전원 버튼", "충전기 상태",
+                     "Status lines of the charger", "충전기의 상태", "Current transformer", "5 V for the display", "Power button 5 V", "Input", "5 V in the display"):
+            with self.subTest(text):
+                self.assertFalse(one_of(text))
+        start = time.perf_counter()
+        for words in ("5 V DC ", "DC 5 V ", "Power supply 5 V DC ", "외부 전원 5 V "):
+            self.assertIsNone(draw.SAYS.fullmatch(words * 22 + "?"))
+            self.assertIsNone(draw.BATTERY.search(words * 22 + "?"))
+        self.assertIsNone(draw.BATTERY.search("Li-ion cell 5 V 2 Ah " * 22 + "temperature"))
+        self.assertLess(time.perf_counter() - start, 1)  # each word more took twice as long
+        for text, out, value, brings in (("5 V and I2C", "I2C", "PLUG", True), ("5 V and I2C", "5 V and I2C", "PLUG", False),
+                                         ("5 V and I2C", "5 V for the display", "PLUG", False), ("Bus", "", "5 V ADAPTER", True), ("Bus", "", "5V/AO/GND", False), ("Bus", "Bus", "5 V ADAPTER", False), ("", "5 V and I2C", "PLUG", False)):
+            with self.subTest(text=text, out=out, value=value):
+                self.assertEqual(one_of(text, out, value), brings)
+
+    def test_a_plug_whose_net_the_file_calls_a_signal_up_to_its_fuse_feeds_what_lies_behind_and_that_is_said(self) -> None:
+        two, three = "Connector_Generic:Conn_01x02", "Connector_Generic:Conn_01x03"
+        res, diode, reg, cell = "Device:R", "Device:D_Schottky", "Regulator_Linear:REG", "Device:Battery_Cell"
+        behind = {"U1": (reg, "REG", ["+12V", "GND", "+5V"]), "J3": (three, "SENSOR", ["+12V", "OUT", "GND"]), "J9": (three, "LAMP", ["+5V", "OUT", "GND"])}
+        blocks = {"reg": "U1", "sensor": "J3 | Sensor (J3)", "lamp": "J9 | | Lamp (J9)"}
+        cases = {
+            "a fuse": ({"J1": (two, "12 V", ["RAW", "GND"]), "F1": (res, "2 A", ["RAW", "+12V"]), **behind}, {"input": "J1 F1 | 12 V (J1)", **blocks}, {"+12V": "input > reg, sensor", "+5V": "reg > lamp"}),
+            "a diode in the next block": ({"J1": (two, "12 V", ["RAW", "GND"]), "D1": (diode, "SS34", ["+12V", "RAW"]), **behind}, {"input": "J1 | 12 V (J1)", "guard": "D1", **blocks}, {"+12V": "guard > reg, sensor", "+5V": "reg > lamp"}),
+            "a diode at a plug that says nothing": ({"J1": (two, "IN", ["RAW", "GND"]), "D1": (diode, "SS34", ["+12V", "RAW"]), **behind}, {"input": "J1 D1 | Input (J1)", **blocks}, {"+12V": "input > reg, sensor", "+5V": "reg > lamp"}),
+            "the same where a chip measures it": (
+                {"J1": (two, "IN", ["RAW", "GND"]), "D1": (diode, "SS34", ["+12V", "RAW"]), "R1": (res, "100k", ["RAW", "SENSE"]), "R2": (res, "10k", ["SENSE", "GND"]), "U2": ("Logic:GATE", "GAUGE", ["SENSE", "A", "OUT", "+5V", "GND"]),
+                 **{ref: behind[ref] for ref in ("U1", "J9")}}, {"input": "J1 D1 | Input (J1)", "reg": "U1", "lamp": "R1 R2 U2 J9 | | Lamp (J9)"}, {"+12V": "input > reg", "+5V": "reg > lamp"}),
+            "a battery and its switch": ({"BT1": (cell, "9 V", ["RAW", "GND"]), "SW1": ("Switch:SW_SPDT", "ON", ["+12V", "RAW", None]), **behind}, {"cell": "BT1 SW1", **blocks}, {"+12V": "cell > reg, sensor", "+5V": "reg > lamp"}),
+        }
+        self.check_arrows(cases)
+        for case, told, by in (("a fuse", "J1", "F1"), ("a battery and its switch", "BT1", "SW1"), ("a diode at a plug that says nothing", "J1", "D1"),
+                               ("the same where a chip measures it", "J1", "D1")):
+            parts, division, _ = cases[case]
+            design = draw.read_design(make_project(self.tmp, {ref: (symbol, value, [net or "OPEN" for net in nets]) for ref, (symbol, value, nets) in parts.items()}, name=re.sub(r"\W", "_", case)))
+            plan = [{"id": name, "title": name.title(), "parts": text.split("|")[0].split(), "in": [t.strip() for t in text.split("|")[1:2] if t.strip()]} for name, text in division.items()]
+            book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Raw", "blocks": plan, "pages": "each"}), design), "en")
+            self.assertEqual([note for note in book.doubts() if "kind" in note], [f"design file: RAW comes in at {told} and goes on over {by} to +12V, so it is a supply too; with its kind power instead of signal it is drawn as one"])
+
+    def test_the_red_arrow_of_a_plug_stands_only_where_it_brings_the_supply(self) -> None:
+        two, three, five = (f"Connector_Generic:Conn_01x0{n}" for n in (2, 3, 5))
+        chip, res = "Logic:GATE", "Device:R"
+        flow = {"J3": (three, "FLOW", ["+5V", "PULSE", "GND"]), "J1": (five, "HOST", ["+5V", "OUT", "B", "C", "GND"]), "U2": (chip, "CHIP", ["PULSE", "B", "OUT", "+5V", "GND"]), "R1": (res, "10k", ["B", "C"])}
+        sensor = {"id": "sensor", "title": "Sensor", "in": ["Flow sensor (J3)"], "parts": ["J3"]}
+        logic, both = {"id": "logic", "title": "Logic", "parts": ["U2", "R1"]}, {"in": ["Controller (J1)"], "out": ["Controller (J1)"]}
+        usb = {"J1": (two, "5 V", ["+5V", "GND"]), "U1": ("Power_Management:LOAD", "SWITCH", ["+5V", "GND", "+VBUS", "EN"]), "J2": ("Connector:USB_B", "DEVICE", ["+VBUS", "DATA", "GND"]), "J3": (three, "HOST", ["EN", "DATA", "GND"])}
+        nano = {"A1": ("MCU_Module:NANO", "NANO", ["VIN", "+5V", "3V3", "GND", "D2"]), "J1": (three, "PINS", ["VIN", "D2", "GND"]), "U2": (chip, "CHIP", ["D2", "A", "A", "+5V", "GND"])}
+        board, rest = {"id": "board", "title": "Nano", "out": ["Spare pins (J1)"], "parts": ["A1", "J1"]}, {"id": "logic", "title": "Logic", "parts": ["U2"]}
+        bus = {"J2": (two, "24 V", ["+24V", "GND"]), "R1": (res, "10k", ["+24V", "GND"]), "J1": (three, "BUS", ["+3V3", "BUS", "GND"]), "U2": (chip, "CHIP", ["BUS", "A", "A", "+3V3", "GND"])}
+        for case, parts, blocks, told, expected in (
+                ("nobody knows whether the controller or the sensor brings it", flow, [sensor, logic, {"id": "host", "title": "Host", **both, "parts": ["J1"]}], {}, {}),
+                ("the text of the controller says so", flow, [sensor, logic, {"id": "host", "title": "Host", "in": ["5 V of the controller (J1)"], "out": ["Measurement (J1)"], "parts": ["J1"]}], {}, {"host": ["+5V (J1)"]}),
+                ("the blocks file says so", flow, [sensor, logic, {"id": "host", "title": "Host", **both, "parts": ["J1"]}], {"+5V": "host"}, {"host": ["+5V (J1)"]}),
+                ("a socket behind a power switch", usb, [{"id": "input", "title": "Input", "in": ["5 V (J1)"], "parts": ["J1"]}, {"id": "switch", "title": "Switch", "parts": ["U1"]},
+                                                         {"id": "device", "title": "Device", "in": ["Device (J2)"], "out": ["Device (J2)"], "parts": ["J2"]},
+                                                         {"id": "host", "title": "Host", "in": ["Host (J3)"], "out": ["Host (J3)"], "parts": ["J3"]}], {}, {}),
+                ("a socket behind a fuse in its own block", {"J1": ("Connector:USB_B", "HOST", ["+VBUS", "DATA", "GND"]), "F1": (res, "1.1 A", ["+VBUS", "+DEV"]), "J2": ("Connector:USB_B", "DEVICE", ["+DEV", "DATA", "GND"])},
+                 [{"id": "host", "title": "Host", "in": ["Computer (J1)"], "out": ["Computer (J1)"], "parts": ["J1"]}, {"id": "device", "title": "Device", "in": ["Device (J2)"], "out": ["Device (J2)"], "parts": ["F1", "J2"]}], {}, {}),
+                ("a header of a board that nothing else feeds", nano, [board, rest], {}, {"board": ["VIN (J1)"]}),
+                ("the same board with a USB socket of its own", nano, [{**board, "in": ["USB 5 V"]}, rest], {}, {}),
+                ("its header brings the supply all the same, as its text says", nano, [{**board, "in": ["USB 5 V", "7-12 V and D2 (J1)"]}, rest], {}, {"board": ["VIN (J1)"]}),
+                ("a bus beside a terminal", bus, [{"id": "input", "title": "Input", "in": ["24 V (J2)"], "out": ["Bus (J1)"], "parts": ["J2", "R1", "J1"]}, rest], {}, {"input": ["+3V3 (J1)"]})):
+            with self.subTest(case):
+                design = draw.read_design(make_project(self.tmp, parts, name=re.sub(r"\W", "_", case)))
+                book = draw.Book(design, draw.read_plan(self.blocks({"format": draw.FORMAT, "title": "Edge", "blocks": blocks, "pages": "each", "from": told}), design), "en")
+                self.assertEqual({name: texts for name, texts in book.brought().items() if texts}, expected)
+
+    def test_the_arrows_are_the_same_whatever_order_a_set_has(self) -> None:
+        """Python orders the letters of a set anew in every run: two runs drew the same design differently (measured)."""
+        two, five = "Connector_Generic:Conn_01x02", "Connector_Generic:Conn_01x05"
+        parts = {"J1": (two, "USB", ["+5V", "GND"]), "U1": ("Battery_Management:CHARGER", "TP4056", ["+5V", "GND", "+BAT"]), "U2": (five, "GAUGE", ["+5V", "GND", "+BAT", "SDA", "SCL"]), "J2": (two, "2S LIPO", ["+BAT", "GND"]),
+                 "J3": (two, "LAMP", ["+BAT", "GND"]), "J4": ("Connector_Generic:Conn_01x03", "I2C", ["SDA", "SCL", "GND"])}
+        blocks = [{"id": "usb", "title": "USB", "in": ["USB (J1)"], "parts": ["J1"]}, {"id": "power", "title": "Power", "out": ["I2C (J4)"], "parts": ["U1", "U2", "J4"]},
+                  {"id": "battery", "title": "Battery", "in": ["LiPo battery (J2)"], "parts": ["J2"]}, {"id": "lamp", "title": "Lamp", "out": ["Lamp (J3)"], "parts": ["J3"]}]
+        project, file = make_project(self.tmp, parts), self.blocks({"format": draw.FORMAT, "title": "Sets", "blocks": blocks, "pages": "each"})
+        code = (f"import sys; from pathlib import Path; sys.path.insert(0, {str(SCRIPT.parent)!r}); import draw_schematic as draw; design = draw.read_design(Path({str(project)!r})); "
+                f"book = draw.Book(design, draw.read_plan(Path({str(file)!r}), design), 'en'); print(book.told(), book.doubts(), book.brought())")
+        said = {subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, encoding="utf-8", check=True, env={**os.environ, "PYTHONHASHSEED": str(seed), "PYTHONUTF8": "1"}).stdout for seed in range(8)}
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("supply +BAT: power -> battery", next(iter(said)))
 
     def test_pins_that_are_not_connected_have_no_arrow_and_a_legend_without_supplies_names_none(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x05", "PORT", ["A", "NC_1", "NC2", "NCO", "GND"]), **{f"P{i}": ("Connector_Generic:Conn_01x01", "PAD", [net]) for i, net in enumerate(("A", "NC_1", "NC2", "NCO"), 1)}}
@@ -945,9 +1717,9 @@ class Looks(DrawTest):
         self.assertEqual([places[0][r] for r in ("R1", "R2", "C1")], [places[1][r] for r in ("R3", "R4", "C2")])
 
     def test_what_the_main_sheet_shows_between_blocks_has_its_name_also_where_they_share_a_sheet(self) -> None:
-        parts = {"J1": ("Connector_Generic:Conn_01x02", "SENSOR", ["IN", "GND"]), "R1": ("Device:R", "1k", ["IN", "MIDDLE"]), "C1": ("Device:C", "1n", ["MIDDLE", "GND"]), "R2": ("Device:R", "1k", ["MIDDLE", "SIGNAL"]),
+        parts = {"J1": ("Connector_Generic:Conn_01x02", "SENSOR", ["IN", "GND"]), "R1": ("Device:R", "1k", ["IN", "MIDDLE"]), "R2": ("Device:R", "1k", ["MIDDLE", "SIGNAL"]),
                  "C2": ("Device:C", "1n", ["SIGNAL", "GND"]), "U1": ("Logic:GATE", "LOGIC", ["SIGNAL", "GND", "OUT", "+5V", "GND"]), "J2": ("Connector_Generic:Conn_01x02", "OUT", ["OUT", "GND"])}
-        blocks = [{"id": "filter", "title": "Filter", "in": ["Sensor (J1)"], "parts": ["J1", "R1", "C1", "R2", "C2"]}, {"id": "logic", "title": "Logic", "out": ["Out (J2)"], "parts": ["U1", "J2"]}]
+        blocks = [{"id": "filter", "title": "Filter", "in": ["Sensor (J1)"], "parts": ["J1", "R1", "R2", "C2"]}, {"id": "logic", "title": "Logic", "out": ["Out (J2)"], "parts": ["U1", "J2"]}]
         project = make_project(self.tmp, parts)
         made = draw.make(project, self.tmp / "out", self.blocks({"format": draw.FORMAT, "title": "Filter", "blocks": blocks, "pages": "one"}))
         self.assertSameCircuit(project, made["main"])
@@ -1050,6 +1822,35 @@ class Looks(DrawTest):
         at, _ = self.placed(self.tmp / "out" / "supply.kicad_sch")
         self.assertTrue(at["J1"][0] < at["C1"][0] < at["U1"][0] < at["C2"][0], at)  # each capacitor on its side of the regulator
 
+    def test_the_wires_of_an_amplifier_run_straight_and_its_feedback_goes_round(self) -> None:
+        design = draw.read_design(make_project(self.tmp, AMPLIFIER))
+        sheet = draw.Book(design, draw.read_plan(self.blocks(AMPLIFIER_BLOCKS, pages="each"), design), "en").sheets["amp"]
+        items = next(group for group in lay.groups_of(sheet)[0] if any(item.key == "U2" for item in group))
+        number = {item.key: i for i, item in enumerate(items)}
+        chip, plug = number["U2"], number["J3"]
+        self.assertEqual(lay.fed_back(sheet, items), [(chip, ("BIAS", [number["C3"]])), (chip, ("OUT", [plug]))])
+        ties, there = [tie for tie in lay.ties_of(sheet, items, []) if tie[0] == "straight"], list(lay.one_try((sheet, items, 0, None, lay.STEPS)).at)
+        far, costs = max(x for _, x, _ in there) + 40, {}
+        for y in range(there[chip][2] - 24, there[chip][2] + 25):  # the plug to the right of all, higher or lower
+            there[plug] = there[plug][0], far, y
+            tied, free = (lay.Placement(items, 400, 200, 0, [], [], there, some) for some in (ties, []))
+            costs.setdefault(tied.heights(plug, "OUT") == tied.heights(chip, "OUT"), set()).add(round(tied.order() - free.order(), 6))
+        (straight,), (crooked,) = costs[True], costs[False]
+        self.assertEqual(crooked - straight, lay.CROOKED)
+        self.assertGreater(lay.CROOKED, 0)
+
+    def test_what_leads_back_to_an_input_lies_also_under_a_pull_up(self) -> None:
+        parts = {"J1": ("Connector_Generic:Conn_01x03", "SENSOR", ["+5V", "SIGNAL", "GND"]), "R1": ("Device:R", "10k", ["+5V", "LEVEL"]), "R2": ("Device:R", "10k", ["LEVEL", "GND"]),
+                 "U1": ("Comparator:OPEN", "COMPARATOR", ["LEVEL", "SIGNAL", "DRIVE", "GND", "+5V"]), "R3": ("Device:R", "1M", ["DRIVE", "LEVEL"]), "R4": ("Device:R", "2k2", ["+5V", "DRIVE"]),
+                 "R5": ("Device:R", "100", ["DRIVE", "GATE"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "LAMP", "GND"]), "J2": ("Connector_Generic:Conn_01x02", "LAMP", ["+5V", "LAMP"])}
+        for chip, lies in (("Comparator:OPEN", True), ("Logic:GATE", False)):  # of anything else the pull-up and what follows it are a chain from the supply to ground
+            folder = self.tmp / chip.split(":")[0]
+            folder.mkdir()
+            design = draw.read_design(make_project(folder, {**parts, "U1": (chip, *parts["U1"][1:])}))
+            sheet, = draw.Book(design, draw.own_plan(design), "en").sheets.values()
+            shapes = {item.key: min(item.shapes, key=lambda s: s.cost) for group in lay.groups_of(sheet)[0] for item in group}
+            self.assertEqual({ref: shapes[ref].parts[0][3] % 180 == 90 for ref in ("R1", "R2", "R3", "R4")}, {"R1": False, "R2": False, "R3": lies, "R4": False}, chip)
+
     def test_what_hangs_on_the_input_supply_of_a_chip_belongs_to_its_left(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x02", "PANEL", ["+PV", "GND"]), "D1": ("Device:LED", "DIODE", ["VIN", "+PV"]), "C1": ("Device:C", "10u", ["VIN", "GND"]),
                  "U1": ("Logic:GATE", "CHARGER", ["GND", "GND", "FULL", "VIN", "GND"]), "R1": ("Device:R", "1k", ["VIN", "LAMP"]), "D2": ("Device:LED", "GREEN", ["FULL", "LAMP"])}
@@ -1060,6 +1861,68 @@ class Looks(DrawTest):
         self.assertTrue(found)
         for pairs in found:
             self.assertTrue({("D1", "U1"), ("C1", "U1")} <= set(pairs), pairs)  # also where a lamp leads from its output back to that supply
+
+    def test_the_current_runs_out_of_a_battery_and_through_a_transistor_and_a_knob_points_nowhere(self) -> None:
+        two, res = "Connector_Generic:Conn_01x02", "Device:R"
+        bus = {"J1": ("Connector_Generic:Conn_01x05", "BUS", ["+24V", "A", "B", "NC1", "GND"]), "U1": ("Logic:GATE", "BUCK", ["FB", "+24V", "SW", "+24V", "GND"]), "L1": (res, "33u", ["SW", "+5V"]),
+               "A1": ("MCU_Module:NANO", "NANO", ["OPEN", "+5V", "+3V3", "GND", "A"]), "R1": (res, "1k", ["+5V", "FB"])}
+        cell = {"J1": (two, "5 V", ["+5V", "GND"]), "U1": ("Regulator_Linear:REG", "CHARGER", ["+5V", "GND", "+BAT"]), "J2": (two, "18650", ["+CELL", "GND"]), "F1": (res, "2 A", ["+CELL", "+FUSED"]),
+                "Q1": ("Transistor_FET:Q_NMOS", "FET", ["GATE", "+BAT", "+FUSED"]), "R1": (res, "100k", ["GATE", "GND"]), "U2": ("Regulator_Linear:REG", "REG", ["+BAT", "GND", "+3V3"]),
+                "J3": (two, "OUT", ["+3V3", "GND"])}
+        twins = {"J1": (two, "BATTERY", ["+BAT", "GND"]), "F1": (res, "2 A", ["+BAT", "+FUSED"]), "R1": (res, "10k", ["GATE", "GND"]), "R2": (res, "1k", ["+24V", "GND"]),
+                 **{ref: ("Transistor_FET:Q_NMOS", "FET", ["GATE", "+24V", "+FUSED"]) for ref in ("Q1", "Q2")}}
+        knob = {"J1": ("Connector_Generic:Conn_01x03", "SOURCES", ["TAPE", "RADIO", "GND"]), "SW1": ("Switch:SW_SPDT", "SELECT", ["TAPE", "LINE", "RADIO"]), "R1": (res, "1k", ["LINE", "OUT"]),
+                "J2": (two, "AMP", ["OUT", "GND"])}
+        shared = {"J1": (two, "5 V", ["+5V", "GND"]), "U1": ("Regulator_Linear:REG", "CHARGER", ["+5V", "GND", "+BAT"]), "J2": (two, "18650", ["+BAT", "GND"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["+5V", "+SYS", "+BAT"]),
+                  "D1": ("Device:D_Schottky", "SS34", ["+SYS", "+5V"]), "J3": (two, "LOAD", ["+SYS", "GND"])}
+        double = {"J1": (two, "12 V", ["+12V", "GND"]), "F1": (res, "2 A", ["+12V", "+12VF"]), "A1": ("MCU_Module:NANO", "NANO", ["+12VF", "+5V", "+3V3", "GND", "OPEN"]),
+                  "Q1": ("Transistor_FET:Q_NMOS", "FET", ["+5V", "LAMP", "GND"]), "R1": (res, "1k", ["+3V3", "LAMP"])}
+        for name, parts, blocks, comes, wanted in (  # over the fuse the battery is charged as well, but it is drawn as what feeds the board
+                ("battery", cell, {"usb": ["J1", "U1"], "battery": ["J2", "F1", "Q1", "R1"], "out": ["U2", "J3"]}, "18650 (J2)", {("J2", "F1"), ("F1", "Q1"), ("R1", "Q1")}),
+                ("charger", cell, {"charger": ["J1", "U1", "J2", "F1", "Q1", "R1"], "out": ["U2", "J3"]}, "5 V (J1); 18650 (J2)",
+                 {("J1", "U1"), ("U1", "Q1"), ("U1", "rail +BAT"), ("J2", "F1"), ("F1", "Q1"), ("R1", "Q1"), ("Q1", "rail +BAT")}),  # both feed the rail
+                ("shared", shared, {"shared": list(shared)}, "5 V (J1); 18650 (J2)",  # the plug over the diode or the battery over the transistor feeds the load
+                 {("J1", "U1"), ("J1", "D1"), ("J1", "Q1"), ("J1", "rail +5V"), ("rail +5V", "Q1"), ("U1", "J2"), ("U1", "Q1"), ("U1", "D1"), ("U1", "J3"), ("Q1", "J3"), ("D1", "J3")}),
+                ("double", double, {"double": list(double)}, "12 V (J1)", {("J1", "F1"), ("J1", "A1"), ("F1", "A1"), ("A1", "Q1"), ("A1", "R1")}),
+                ("bus", bus, {"bus": list(bus)}, "Bus (J1)", {("J1", "U1"), ("J1", "rail +24V"), ("L1", "R1"), ("L1", "A1")}),
+                ("twins", twins, {"twins": list(twins)}, "Battery (J1)", {("Q1", "R2"), *((ref, fet) for ref in ("J1", "F1", "R1") for fet in ("Q1", "Q2")), ("J1", "F1")}),
+                ("knob", knob, {"knob": list(knob)}, "Tape and radio (J1)", set())):
+            with self.subTest(name):
+                (self.tmp / name).mkdir()
+                design = draw.read_design(make_project(self.tmp / name, parts))
+                blocks = {"format": draw.FORMAT, "title": "Way", "pages": "each", "blocks": [{"id": one, "title": one, "in": comes.split("; ") * (one == name), "parts": refs} for one, refs in blocks.items()]}
+                sheet = draw.Book(design, draw.read_plan(self.blocks(blocks), design), "en").sheets[name]
+                self.assertEqual({pair for items in lay.groups_of(sheet)[0] for pair in lay.flow_pairs(sheet, items)}, wanted)
+
+    def test_a_transistor_and_a_switch_lead_a_supply_on_to_the_right(self) -> None:
+        parts = {"J1": ("Connector_Generic:Conn_01x02", "12 V", ["+12V_IN", "GND"]), "SW1": ("Switch:SW_SPDT", "ON", ["OPEN", "+12V_IN", "+12V_ON"]), "R1": ("Device:R", "10k", ["GATE", "GND"]),
+                 **{ref: ("Transistor_FET:Q_NMOS", "FET", ["GATE", "+12V", "+12V_ON"]) for ref in ("Q1", "Q2")}, "J2": ("Connector_Generic:Conn_01x02", "OUT", ["+12V", "GND"])}
+        design = draw.read_design(make_project(self.tmp, parts))
+        blocks = {"format": draw.FORMAT, "title": "Way", "blocks": [{"id": "way", "title": "Way", "in": ["12 V (J1)"], "out": ["Out (J2)"], "parts": list(parts)}]}
+        sheet = draw.Book(design, draw.read_plan(self.blocks(blocks), design), "en").sheets["way"]
+        for ref, net in (("SW1", "+12V_ON"), ("Q1", "+12V"), ("Q2", "+12V")):
+            to = {way: [] for way in lay.WAYS}
+            for shape in lay.part_shapes(sheet, ref):
+                for number, (_, out) in sheet.parts[ref].symbol.placed(*shape.parts[0][3:5])[0].items():
+                    if sheet.parts[ref].nets.get(number) == net:
+                        to[out].append(shape.cost)
+            self.assertLess(min(to[lay.RIGHT]) + 10, min(to[lay.LEFT]), ref)
+            self.assertLess(min(to[lay.RIGHT]) + 40, min(to[lay.UP]), ref)  # with its symbol on top it looks like what feeds the transistor
+
+    def test_what_a_delay_waits_for_stands_under_its_resistor_and_the_diode_beside_that(self) -> None:
+        parts = {"J1": ("Connector_Generic:Conn_01x02", "5 V", ["+5V", "GND"]), "D1": ("Device:D_Schottky", "1N4148", ["+5V", "DELAY"]), "R1": ("Device:R", "470k", ["+5V", "DELAY"]),
+                 "C1": ("Device:C", "10u", ["DELAY", "GND"]), "Q1": ("Transistor_FET:Q_NMOS", "FET", ["DELAY", "LAMP", "GND"]), "J2": ("Connector_Generic:Conn_01x02", "LAMP", ["+5V", "LAMP"])}
+        project = make_project(self.tmp, parts)
+        blocks = [{"id": "supply", "title": "Supply", "in": ["5 V (J1)"], "parts": ["J1"]}, {"id": "delay", "title": "Delay", "out": ["Lamp (J2)"], "parts": ["D1", "R1", "C1", "Q1", "J2"]}]
+        with mock.patch.object(lay, "TRIES", (8, 2, 1)):
+            made = draw.make(project, self.tmp / "out", self.blocks({"format": draw.FORMAT, "title": "Delay", "blocks": blocks, "pages": "each"}))
+        self.assertSameCircuit(project, made["main"])
+        at, _ = self.placed(self.tmp / "out" / "delay.kicad_sch")
+        self.assertEqual((at["R1"][0], at["R1"][1] < at["C1"][1], at["R1"][0] < at["D1"][0]), (at["C1"][0], True, True), at)
+        for look, order in (("Device:D_Schottky", ["R1", "D1", "C1"]), ("Device:LED", ["D1", "R1", "C1"])):  # through a LED the current goes, and what is beside it hangs there
+            beside = {ref: lay.Part(ref, draw.read_symbol(symbol_text(symbol)), {"1": "A", "2": "B"}, "") for ref, symbol in (("C1", "Device:C"), ("D1", look), ("R1", "Device:R"))}
+            (group,), _ = lay.reduce_two(lay.Sheet(beside, {"A": "wire", "B": "wire"}), list(beside))
+            self.assertEqual(group.refs(), order)
 
     def test_a_bypass_capacitor_stands_at_the_supply_pin_of_its_chip(self) -> None:
         def two(name: str, value: str, net: str) -> dict:
@@ -1205,12 +2068,45 @@ class Looks(DrawTest):
             self.assertSameCircuit(project, made["main"])
             self.assertEqual(json.loads((self.tmp / pages / "blocks.json").read_text(encoding="utf-8"))["captions"], {"U2": "48배로 키움", "J2 C3": "마이크 입력"})
 
-    def test_words_without_a_place_are_named(self) -> None:
+    def test_words_that_find_no_room_on_a_sheet_are_said(self) -> None:
         design = draw.read_design(make_project(self.tmp, AMPLIFIER))
         book = draw.Book(design, draw.read_plan(self.blocks(AMPLIFIER_BLOCKS, pages="each", captions={"U2": "48배로 키움"}), design), "ko")
         drawing = lay.draw_sheets([(book.sheets["amp"], *book.area(book.pages[1])[1:], draw.CORNER)])[0]
         drawing.shape.print |= {(x, y) for x in range(230) for y in range(160)}
-        self.assertEqual((book.captions(book.pages[1], drawing), book.wordless), ([], ["amp: no room beside its parts for the words '48배로 키움'"]))
+        self.assertEqual((book.captions(book.pages[1], drawing), book.wordless), ([], ["amp: no room for the words '48배로 키움'"]))
+
+    def test_words_without_a_place_beside_their_parts_name_them(self) -> None:
+        design = draw.read_design(make_project(self.tmp, AMPLIFIER))
+        for net, full, words, said in (("OUT", 0, "48배로 키움", "48배로 키움"), ("ELSEWHERE", 0, "48배로 키움", "48배로 키움 (U2)"),  # a wire at its own pins is part of it
+                                       ("OUT", 12, "48배로 키움", "48배로 키움 (U2)"), ("OUT", 12, "U2: 48배로 키움", "U2: 48배로 키움")):
+            book = draw.Book(design, draw.read_plan(self.blocks(AMPLIFIER_BLOCKS, pages="each", captions={"U2": words}), design), "ko")
+            sheet = book.sheets["amp"]
+            chip = min(lay.part_shapes(sheet, "U2"), key=lambda s: s.cost).moved(100, 60)
+            x0, y0, x1, y1 = lay.around([lay.shifted(sheet.parts["U2"].symbol.placed(*chip.parts[0][3:])[1], 100, 60), *(t.box for t in chip.texts)])
+            x0, y0, x1, y1 = round(x0) - 1, round(y0) - 1, round(x1) + 1, round(y1) + 1
+            ring = [(net, x0, y0, x1, y0), (net, x1, y0, x1, y1), (net, x0, y1, x1, y1), (net, x0, y0, x0, y1)]
+            taken = {(x, y) for x in range(x0 - full, x1 + full) for y in range(y0 - full, y1 + full)} if full else set()  # by other things, all around it
+            chip.print |= taken
+            (lines, _, x, y), = book.captions(book.pages[1], lay.Drawing(chip, ring, [], (200, 120)))
+            self.assertEqual((" ".join(lines), book.wordless), (said, []), (net, full))
+            self.assertFalse((round(x), round(y)) in taken)
+            self.assertTrue(x0 - full - 20 < x < x1 + full + 5 and y0 - full - 9 < y < y1 + full + 5, (net, full, x, y))  # as near as there is room
+
+    def test_a_wire_that_joins_three_parts_shows_its_name_unless_that_says_nothing(self) -> None:
+        parts = {"J1": ("Connector_Generic:Conn_01x02", "IN", ["IN", "GND"]), "R1": ("Device:R", "1k", ["IN", "LEVEL"]), "R2": ("Device:R", "1k", ["LEVEL", "GND"]), "C1": ("Device:C", "1n", ["LEVEL", "GND"]),
+                 "R3": ("Device:R", "1k", ["LEVEL", "HALFWAY"]), "R4": ("Device:R", "1k", ["HALFWAY", "NET7"]), "R5": ("Device:R", "1k", ["NET7", "GND"]), "C2": ("Device:C", "1n", ["NET7", "GND"])}
+        design = draw.read_design(make_project(self.tmp, parts))
+        sheet, = draw.Book(design, draw.own_plan(design), "en").sheets.values()
+        self.assertEqual((sheet.names, sheet.also), (set(), {"IN", "LEVEL"}))  # HALFWAY joins two, NET7 is no name
+        made = draw.make(design.folder, self.tmp / "out")
+        self.assertEqual(made["problems"], [])
+        text = (self.tmp / "out" / "circuit.kicad_sch").read_text(encoding="utf-8")
+        self.assertEqual({name: f'(label "{name}"' in text for name in ("LEVEL", "HALFWAY", "NET7")}, {"LEVEL": True, "HALFWAY": False, "NET7": False})
+        (self.tmp / "board").mkdir()
+        design = draw.read_design(make_project(self.tmp / "board", {"U1": ("MCU_Module:NANO", "NANO", ["VIN", "+5V", "3V3", "GND", "D2"]), "R1": ("Device:R", "1k", ["D2", "GND"])}))
+        self.assertFalse(draw.telling(design, "D2"))  # the name of the pin says it
+        design.shapes["MCU_Module:NANO"] = draw.replace(design.shapes["MCU_Module:NANO"], named=False)  # as at a TL431, where nothing prints it
+        self.assertTrue(draw.telling(design, "D2"))
 
     def test_a_half_bridge_stands_in_one_line(self) -> None:
         parts = {"J1": ("Connector_Generic:Conn_01x05", "PORT", ["VIN", "HIGH", "LOW", "PHASE", "GND"]), "R1": ("Device:R", "10", ["HIGH", "GATE_H"]), "R2": ("Device:R", "10", ["LOW", "GATE_L"]),
@@ -1462,7 +2358,7 @@ class Checks(DrawTest):
         self.assertEqual((code, err), (0, ""))
         where = project / "deliverables" / "schematic"
         self.assertEqual(out.splitlines(), ["sheet 1: 전체 블록도 (demo.kicad_sch)", "sheet 2: 전체 회로 (circuit.kicad_sch)", f"written: {where / 'demo.kicad_pro'}", f"written: {where / 'demo_schematic.pdf'}",
-                                            "RESULT: the same parts and connections as in the checked schematic; ERC finds nothing, DRC finds nothing."])
+                                            "supply +5V: supply -> amp", "RESULT: the same parts and connections as in the checked schematic; ERC finds nothing, DRC finds nothing."])
         code, out, err = self.run_main(project / "ir.json", "--blocks", blocks, "--png")  # the file is as good as its folder
         self.assertEqual((code, err), (0, ""))
         self.assertIn("\nnote: no pictures of the sheets: no Chromium-family browser found", out)
@@ -1840,9 +2736,13 @@ class Parts(unittest.TestCase):
     def test_printed_pin_numbers_take_room_and_hidden_ones_do_not(self) -> None:
         shown = symbol_text("Transistor_FET:Q_NMOS")
         beside = {(-3, -1), (-2, -1), (-1, -1), (0, -1), (1, -3), (1, -2), (1, 2), (1, 3)}  # over the gate, to the left of drain and source
-        for hide, numbers in (("", beside), ("(pin_numbers (hide yes)) ", set()), ("(pin_numbers hide) ", set()), ("(pin_numbers (hide no)) ", beside)):
+        beyond = {(x, -y) if x < 1 else (x + 2, y) for x, y in beside}  # where a name stands over the pin, KiCad prints the number on the other side
+        for hide, numbers in (("", beside), ("(pin_numbers (hide yes)) ", set()), ("(pin_numbers hide) ", set()), ("(pin_numbers (hide no)) ", beside),
+                              ("(pin_names (offset 0)) ", beside | beyond), ("(pin_names (offset 0) (hide yes)) ", beside), ("(pin_numbers (hide yes)) (pin_names (offset 0)) ", beside)):
             symbol = draw.read_symbol(shown.replace("(exclude_from_sim", f"{hide}(exclude_from_sim", 1))
             self.assertEqual(symbol.numbers(0, ""), numbers, hide)
+        wiper = lay.Symbol("Device:POT", [lay.Pin("2", "passive", 3, 0, lay.RIGHT)], (-1, -2, 2, 2), True, ((-1, -2, 2, 2),))
+        self.assertEqual(wiper.numbers(0, ""), {(2, -1), (3, -1)})  # the number is as wide as this short pin
 
     def chip(self, seed: int) -> tuple:
         """``(sheet, shape)`` of a made-up chip U1 with up to five pins on every side, most supplies above and most grounds below."""
@@ -1994,7 +2894,7 @@ class Parts(unittest.TestCase):
             off = {chip: max(at[chip][0] - at["C2"][2], at["C2"][0] - at[chip][2], 0) + max(at[chip][1] - at["C2"][3], 0) for chip in ("U1", "U2")}
             self.assertEqual((sum(map(len, kinds)), off["U2"] < off["U1"]), (1, True), (step, at))
 
-    def test_the_title_of_a_block_stands_over_its_middle_and_not_beside_the_flag_of_another(self) -> None:
+    def test_the_title_of_a_block_stands_over_its_middle_or_left_edge_and_not_beside_the_flag_of_another(self) -> None:
         look, size = draw.read_symbol(symbol_text("Device:R")), (8.0, 2.4)
         parts = {f"R{n}": lay.Part(f"R{n}", look, {"1": f"A{n}", "2": f"B{n}"}, "1k") for n in (1, 2, 3)}
         sheet = lay.Sheet(parts, {**{f"{end}{n}": "wire" for end in "AB" for n in (1, 2)}, "A3": "port", "B3": "wire"}, leads={"A3": "(3)"})
@@ -2006,12 +2906,12 @@ class Parts(unittest.TestCase):
             if flag:
                 shape.labels.append(("A3", "port", *flag, lay.RIGHT))
                 shape.solid |= lay.nodes_in(lay.label_box(*flag, lay.RIGHT, "A3", True, "(3)"))
-            (_, x, y), = lay.beside(sheet, lay.Drawing(shape, wires, [], (200, 120)), [(["R1", "R2"], [size], True)], 200, 120, draw.CORNER)
+            (_, x, y, _), = lay.beside(sheet, lay.Drawing(shape, wires, [], (200, 120)), [(["R1", "R2"], [size], [], True)], 200, 120, draw.CORNER)
             own = [lay.around([lay.shifted(look.placed(rot, mirror)[1], a, b), *(t.box for t in shape.texts if t.owner == ref)]) for ref, a, b, rot, mirror in shape.parts[:2]]
             return (x, y, x + size[0], y + size[1]), own
 
         box, own = title([("A1", 30, 55, 58, 55)])  # a wire over the block: the title stood at its right end
-        self.assertAlmostEqual(box[0] + size[0] / 2, (own[0][0] + own[1][2]) / 2, delta=2)
+        self.assertLess(min(abs(box[0] + size[0] / 2 - (own[0][0] + own[1][2]) / 2), abs(box[0] - own[0][0])), 2, (box, own))
         self.assertLess(box[3], 55)
         flag = 38, 52
         box, own = title([], flag)  # what is written there must not read as the name of a signal's flag
@@ -2025,10 +2925,135 @@ class Parts(unittest.TestCase):
         above, below = round(y0) - 1, round(y1) + 1
         for wires, side in (([], "above"), ([("A", 40, above, 80, above)], "above"), ([("OTHER", 40, above, 80, above)], "below"),
                             ([("OTHER", 40, above, 80, above), ("OTHER", 40, below, 80, below)], "beside")):
-            (_, x, y), = lay.beside(sheet, lay.Drawing(shape, wires, [], (200, 120)), [(["R1"], [size], False)], 200, 120, draw.CORNER)
+            (_, x, y, named), = lay.beside(sheet, lay.Drawing(shape, wires, [], (200, 120)), [(["R1"], [size], [size], False)], 200, 120, draw.CORNER)
+            self.assertFalse(named)
             there = "above" if y + size[1] <= y0 else "below" if y >= y1 else "beside"
             self.assertEqual(there, side, (wires, x, y))
             self.assertTrue(y < y1 and y + size[1] > y0 if side == "beside" else x < x1 and x + size[0] > x0, (wires, x, y))  # not off its corner
+
+    def words(self, refs: list, places: dict, size: tuple, heading: bool = False, ground: tuple = (), wires: tuple = (), moved: dict | None = None, full: tuple = (),
+              first: tuple = ()) -> tuple:
+        """The box of some words for ``refs`` beside upright resistors at these places, ``{ref: its boxes}`` and the boxes of ``ground``, a symbol.
+        ``moved``: how far off the letters of a part stand; ``full``: boxes without room; ``first``: parts whose words, ``said``, have their
+        place before. None instead of a box where the words find no place."""
+        look = draw.read_symbol(symbol_text("Device:R"))
+        parts = {ref: lay.Part(ref, look, {"1": f"A{ref}", "2": "GND" if ground and ref != "R3" else f"B{ref}"}, "1k") for ref in places}
+        sheet = lay.Sheet(parts, {net: "ground" if net == "GND" else "wire" for part in parts.values() for net in part.nets.values()})
+        shape = lay.Shape()
+        for ref, (x, y) in places.items():
+            body = lay.shifted(look.placed(0, "")[1], x, y)
+            shape.parts.append((ref, x, y, 0, ""))
+            shape.solid |= lay.nodes_in(body, 0.2) | {(x, y - 3), (x, y + 3)}
+            lay.put_texts(shape, parts[ref], body, {lay.UP, lay.DOWN})
+        for i, text in enumerate(shape.texts):
+            shape.texts[i] = draw.replace(text, box=lay.shifted(text.box, *(moved or {}).get(text.owner, (0, 0))))
+        symbol = [box for box in lay.rail_boxes("GND", *ground, lay.DOWN, False) if box] if ground else []
+        shape.rails += [("GND", "ground", *ground, lay.DOWN)] if ground else []
+        shape.solid |= {node for box in symbol for node in lay.nodes_in(box, 0.1)}
+        shape.print |= {node for box in full for node in lay.nodes_in(box, 0.0)}
+        wanted = [([ref], [(9.0, 2.0)], [], False) for ref in first] + [(refs, [size], [], heading)]
+        *before, there = lay.beside(sheet, lay.Drawing(shape, list(wires), [], (200, 120)), wanted, 200, 120, draw.CORNER)
+        boxes = {ref: [lay.shifted(look.placed(0, "")[1], *places[ref]), *(t.box for t in shape.texts if t.owner == ref)] for ref in places}
+        boxes.update({"said": [(x, y, x + 9.0, y + 2.0) for _, x, y, _ in before]} if first else {})
+        return there and (*there[1:3], there[1] + size[0], there[2] + size[1]), boxes, symbol
+
+    def test_words_stand_at_the_part_that_is_named_first(self) -> None:
+        for name, places in (("side by side", {"R1": (50, 60), "R2": (64, 60)}), ("one over the other", {"R1": (50, 40), "R2": (50, 54)}), ("far from each other", {"R1": (50, 60), "R2": (110, 60)})):
+            for refs in (["R1", "R2"], ["R2", "R1"]):
+                box, boxes, _ = self.words(refs, places, (9.0, 2.0))
+                far = {ref: min(lay.gap_of(box, one) for one in boxes[ref]) for ref in refs}
+                self.assertEqual((min(refs, key=far.get), min(far.values()) < 2), (refs[0], True), (name, box, boxes))
+        box, boxes, _ = self.words(["R3", "R1", "R2"], {"R1": (40, 60), "R2": (52, 60), "R3": (120, 60)}, (9.0, 2.4), heading=True)  # the title of a block: where most of it is
+        self.assertLess(box[2], 60)
+        for refs, found in ((["R1", "R2"], False), (["R2", "R1"], True)):  # room only beside the second: there they would seem to be about that one, so they get the names
+            box, boxes, _ = self.words(refs, {"R1": (50, 60), "R2": (62, 60)}, (9.0, 2.0), full=((36, 45, 60, 75),))
+            self.assertEqual(box is not None, found, box)
+        box, boxes, _ = self.words(["R1"], {"R1": (50, 60)}, (9.0, 2.0), moved={"R1": (24, -14)})  # its name stands apart: the words go to one or the other, not in between
+        self.assertLess(min(lay.gap_of(box, one) for one in boxes["R1"]), 2)
+
+    def test_a_title_stands_right_above_a_part_of_its_block(self) -> None:
+        size = (5.0, 2.4)  # the first two are the block: its second part reaches higher, and the symbols of others stand off to both sides
+        for name, places in (("one part reaches higher", {"R1": (50, 60), "R2": (62, 57), "R3": (54, 48)}), ("others at both corners", {"R1": (50, 60), "R2": (50, 74), "R3": (40, 58), "R4": (60, 60)})):
+            box, boxes, _ = self.words(["R1", "R2"], places, size, heading=True)
+            first = lay.around(boxes["R1"])
+            self.assertLessEqual((box[3], first[0] - 1, box[0]), (first[1], box[0], first[2]), (name, box, first))
+            self.assertLess(min(lay.gap_of(box, one) for one in boxes["R1"]), 4, (name, box, first))
+        box, boxes, _ = self.words(["R1"], {"R1": (64, 59), "R2": (41, 63)}, (16.0, 2.4), heading=True)  # wider than its only part: from the left edge, not over the middle and higher up
+        first = lay.around(boxes["R1"])
+        self.assertTrue(0 <= first[1] - box[3] < 2 and abs(box[0] - first[0]) < 4, (box, first))
+        box, boxes, _ = self.words(["R1", "R2"], {"R1": (64, 65), "R2": (53, 59), "R3": (60, 55), "R4": (46, 49)}, (16.0, 2.4), heading=True)  # not off the corner of its block
+        x0, _, x1, _ = lay.around(boxes["R1"] + boxes["R2"])
+        self.assertTrue(x0 < box[2] and box[0] < x1, (box, x0, x1))
+
+    def test_a_title_keeps_its_distance_to_other_letters_and_stands_above_words(self) -> None:
+        look, size = draw.read_symbol(symbol_text("Device:R")), (9.0, 2.0)
+        sheet = lay.Sheet({"R1": lay.Part("R1", look, {"1": "A", "2": "B"}, "1k")}, {"A": "wire", "B": "wire"})
+        shape = next(s for s in lay.part_shapes(sheet, "R1") if s.parts[0][3] == 0).moved(60, 60)
+        (_, x, y, _), (_, a, b, _) = lay.beside(sheet, lay.Drawing(shape, [], [], (200, 120)), [(["R1"], [size], [], False), (["R1"], [(9.0, 2.6)], [], True)], 200, 120, draw.CORNER)
+        self.assertLessEqual(b + 2.6, y, ((x, y), (a, b)))
+        box, boxes, _ = self.words(["R1"], {"R1": (60, 60)}, (9.0, 2.6), heading=True, full=((30, 30, 90, 57), (30, 30, 58, 80), (30, 64, 90, 80)))  # room only behind the name of its part
+        self.assertTrue(all(lay.gap_of(box, one) >= 2.5 for one in boxes["R1"][1:]), (box, boxes))
+        box, boxes, _ = self.words(["R1"], {"R2": (60, 48), "R1": (60, 60)}, (9.0, 2.6), heading=True, first=("R2",), full=((30, 20, 90, 51), (30, 20, 58, 53)))  # and between its part and words above it
+        said, = boxes["said"]
+        self.assertTrue(said[3] < 55 and lay.gap_of(box, said) >= 2.5, (box, said))
+
+    def test_words_count_the_symbols_at_the_pins_as_part_of_their_parts(self) -> None:
+        size, middle = (20.0, 2.0), 40  # words above R1, over its middle; the symbol of ground stands at their right end
+        for name, places, there in (("of the other part", {"R1": (50, 76), "R2": (62, 60)}, False), ("shared by both", {"R1": (50, 76), "R2": (62, 46)}, True),
+                                    ("its own, beside another part", {"R1": (50, 76), "R3": (50, 65)}, True)):
+            box, boxes, symbol = self.words(["R1"], places, size, ground=(62, 70))
+            away = [min(lay.gap_of(box, one) for one in some) for some in (boxes["R1"], symbol)]
+            self.assertEqual((box[0] == middle, away[1] >= away[0] + 1.5), (there, not there), (name, box, away))
+
+    def test_words_stand_apart_from_the_symbol_of_a_supply_at_their_part(self) -> None:
+        sheet = lay.Sheet({"R1": lay.Part("R1", draw.read_symbol(symbol_text("Device:R")), {"1": "VCC", "2": "A"}, "1k")}, {"VCC": "supply", "A": "wire"}, high={"VCC"})
+        (two,), _ = lay.reduce_two(sheet, ["R1"])
+        shape = min(lay.two_shapes(sheet, two), key=lambda s: s.cost).moved(60, 60)
+        (_, x, y, _), = lay.beside(sheet, lay.Drawing(shape, [], [], (200, 120)), [(["R1"], [(9.0, 2.0)], [], False)], 200, 120, draw.CORNER)
+        marks = [box for net, role, *at in shape.rails for box in lay.rail_boxes(net, *at, lay.is_named(net, role, at[2])) if box]
+        self.assertGreater(min(lay.gap_of((x, y, x + 9, y + 2), box) for box in marks), 0.7)
+
+    def test_the_symbol_of_a_supply_looks_up_also_between_two_supplies(self) -> None:
+        look = draw.read_symbol(symbol_text("Device:R"))
+        for ends in (("VUSB", "+5V"), ("+5V", "VUSB")):  # in the way from the socket to the regulator: one end a symbol, the other leads to a connector
+            sheet = lay.Sheet({"R1": lay.Part("R1", look, dict(zip("12", ends)), "10")}, {"+5V": "supply", "VUSB": "port"}, high={"+5V", "VUSB"})
+            (two,), _ = lay.reduce_two(sheet, ["R1"])
+            standing = [shape for shape in lay.two_shapes(sheet, two) if shape.parts[0][3] % 180 == 0]
+            self.assertEqual([[way for net, _, _, _, way in shape.rails] for shape in standing], [[lay.UP]], ends)
+
+    def test_a_reference_without_names_at_its_pins_stands_between_supply_and_ground_and_a_switch_lies(self) -> None:
+        plain = draw.read_symbol(symbol_text("Diode:BAT54C"))
+        bare = draw.read_symbol(symbol_text("Diode:BAT54C").replace("(exclude_from_sim", "(pin_numbers (hide yes)) (pin_names (hide yes)) (exclude_from_sim", 1))
+        self.assertEqual((plain.bare, bare.bare), (False, True))
+        wires = dict.fromkeys(("TOP", "IN", "OUT"), "wire")
+        links = [("R1", "+5V", "TOP", True), ("R2", "IN", "OUT", True)]
+        paths = lay.Paths(links, {"+5V": 1, "GND": -1}, {"TOP": ["R1", "U1"], "IN": ["J1"], "OUT": ["J2"]})
+        for ref, symbol, nets, standing in (("U1", bare, {"1": "GND", "2": "TOP", "3": "TOP"}, True), ("U1", bare, {"1": "TOP", "2": "GND", "3": "TOP"}, True), ("U1", bare, {"1": "IN", "2": "OUT", "3": "GND"}, False),
+                                            ("U1", plain, {"1": "GND", "2": "TOP", "3": "TOP"}, False), ("SW1", bare, {"1": "GND", "2": "TOP", "3": "TOP"}, False)):
+            sheet = lay.Sheet({ref: lay.Part(ref, symbol, nets, "2.495 V")}, {**wires, "GND": "ground", "+5V": "supply"}, high={"+5V"}, low={"GND"}, paths=paths)
+            best = min(lay.part_shapes(sheet, ref), key=lambda shape: shape.cost)
+            _, _, _, angle, mirror = best.parts[0]
+            at = {number: node for number, (node, _) in symbol.placed(angle, mirror)[0].items()}
+            self.assertEqual(angle % 180 == 90, standing, (nets, angle))
+            if standing:
+                low, high = sorted("12", key=lambda number: nets[number] != "GND")
+                self.assertLess(at[high][1], at[low][1], (nets, angle, mirror))  # ground below
+
+    def test_a_name_at_the_lower_end_of_a_part_keeps_off_the_wire_that_leads_to_it(self) -> None:
+        look = draw.read_symbol(symbol_text("Device:R"))
+        sheet = lay.Sheet({"R1": lay.Part("R1", look, {"1": "+5V", "2": "RESET_N"}, "10k")}, {"+5V": "supply", "RESET_N": "tag"}, high={"+5V"})
+        (two,), _ = lay.reduce_two(sheet, ["R1"])
+        shape = min(lay.two_shapes(sheet, two), key=lambda one: one.cost)
+        (net, role, x, y, way), = shape.labels
+        text = lay.label_box(x, y, way, net, False)
+        upright = [(x1, min(y1, y2), max(y1, y2)) for _, x1, y1, x2, y2 in shape.wires if x1 == x2]
+        self.assertEqual(shape.parts[0][3] % 180, 0)
+        self.assertTrue(upright)
+        self.assertEqual([line for line in upright if text[0] - 0.4 < line[0] < text[2] and line[1] < text[3] and text[1] < line[2]], [], (text, shape.wires))
+        self.assertIn((x, y), {end for _, *line in shape.wires for end in (tuple(line[:2]), tuple(line[2:]))})  # and is joined to it
+        sheet.roles["RESET_N"] = "ports"  # a name in a frame begins with its tip: the wire comes down to that
+        shape = min(lay.two_shapes(sheet, two), key=lambda one: one.cost)
+        self.assertEqual([(net, x) for net, _, x, _, _ in shape.labels], [("RESET_N", 0)])
 
     def test_pins_of_different_length_are_not_joined_aslant(self) -> None:
         for net, role in (("GND", "ground"), ("+5V", "supply")):
@@ -2062,6 +3087,14 @@ class Parts(unittest.TestCase):
             [(net, role, at, y, side)] = shape.labels
             there = lay.rail_boxes("GND", x, 2, way, True)[1]
             self.assertFalse(at < there[2] + 0.4 and there[0] - 0.4 < at + lay.text_width("OUT") / lay.CELL, (at, there))
+
+    def test_the_name_of_a_wire_does_not_stand_below_a_symbol_of_ground(self) -> None:
+        wires = [("OUT", 0, 4, 14, 4)]
+        shape = lay.Shape(wires=wires, rails=[("GND", "ground", 7, 1, lay.DOWN)])  # there its own name would be, if it had one
+        self.assertEqual(lay.name_wires(lay.Sheet({}, {"OUT": "wire", "GND": "ground"}, names={"OUT"}), shape, wires), (0, 0))
+        [(net, role, at, y, side)] = shape.labels
+        there = lay.rail_boxes("GND", 7, 1, lay.DOWN, True)[1]
+        self.assertFalse(at < there[2] and there[0] < at + lay.text_width("OUT") / lay.CELL, (at, there))
 
     def test_a_long_string_is_cut_into_pieces_that_fit_the_sheet(self) -> None:
         resistor = draw.read_symbol(symbol_text("Device:R"))
@@ -2148,12 +3181,22 @@ class Parts(unittest.TestCase):
         self.assertEqual(draw.forms_of("6.8 V로 제한", 1.6, True), [["6.8 V로 제한"], ["6.8 V로", "제한"]])
         self.assertEqual([len(lines) for lines in draw.forms_of("keeps the output of the amplifier away from the long cable", 1.6, False)], [2, 3])  # too long for one
         self.assertEqual("".join(draw.forms_of("W" * 40, 1.6, False)[0]), "W" * 40)
+        self.assertEqual(draw.forms_of("on: 2.45 V, off: 2.68 V", 1.6, False)[1], ["on: 2.45 V,", "off: 2.68 V"])
+        self.assertEqual(draw.forms_of("two at most, the other is open", 1.6, False)[1], ["two at most,", "the other is open"])  # rather behind a comma than even
 
     def test_long_texts_are_wrapped_to_the_width(self) -> None:
         for text in ("전원 입력과 역접속 보호와 벌크 커패시터", "one_very_long_word_without_any_space_in_it", "a b c", ""):
             lines = dia.wrap(text, 30.0, 2.0, True)
             self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
             self.assertTrue(all(dia.width_of(line, 2.0, True) <= 30.0 for line in lines), lines)
+
+    def test_a_long_word_of_a_title_is_rather_printed_smaller_than_cut_in_two(self) -> None:
+        for titles, whole in ((["Regulators", "Microcontroller", "Preamplifier", "Loudspeakers"], True), (["Supply", "Preamplifiers", "Speaker", "Elektrokardiogrammvorverstärkerplatine"], False)):
+            blocks = [draw.Block(f"b{i}", title, ["R1"], "what it does", ["in (J1)"] if not i else [], ["out (J2)"] if i == 3 else []) for i, title in enumerate(titles)]
+            drawn = dia.draw(blocks, [dia.Bundle("signal", f"b{i}", [f"b{i + 1}"], ["PWM"]) for i in range(3)], (12, 23, 222, 120), False, draw.WORDS["en"], 0)
+            found = [" ".join(b.title) for b in sorted(drawn.boxes, key=lambda b: b.id)]
+            self.assertEqual((found[:3], found[3] == titles[3], drawn.over), (titles[:3], whole, 0))  # the last one is too long for a box in the smallest letters
+            self.assertEqual(len(found[3].split()), 1 if whole else 2)  # it is cut once, not twice as in larger ones
 
     def test_boxes_of_the_block_diagram_do_not_touch_and_arrows_keep_out_of_them(self) -> None:
         blocks = [draw.Block(f"b{i}", f"Block {i}", ["R1"], "what it does", ["in"] if not i else [], ["out"] if i == 6 else []) for i in range(7)]
@@ -2174,6 +3217,22 @@ class Parts(unittest.TestCase):
         self.assertEqual(sum(1 for kind, *_ in drawn.heads if kind == "supply"), 3)
         apart = {(kind, *points[0]) for kind, points in drawn.lines[2:] if not any(a[0] <= points[0][0] <= a[2] and a[1] <= points[0][1] <= a[3] for a in rects)}
         self.assertEqual(set(drawn.dots), apart)  # where an arrow leaves another one of the same signal
+
+    def test_what_comes_from_outside_keeps_its_connectors_together_and_its_colour_also_in_the_box(self) -> None:
+        cross = {"left": (0, 1), "top": (1, 0), "middle": (1, 1), "right": (2, 1), "below": (1, 2)}
+        inputs = {"top": ["Target board (J12, J13)", "5 V of the target (J12, J13)"], "middle": ["5 V (J9)", "Buttons (J5)"]}
+        blocks = [draw.Block(name, name, ["R1"], inputs=inputs.get(name, []), at=at) for name, at in cross.items()]
+        bundles = [dia.Bundle("signal", "middle", [name], [name.upper()]) for name in cross if name != "middle"]
+        drawn = dia.draw(blocks, bundles, (12, 23, 222, 120), False, draw.WORDS["en"], 0, power=("5 V (J9)", "5 V of the target (J12, J13)"))
+        middle = next(box for box in drawn.boxes if box.id == "middle")
+        self.assertEqual(sorted(middle.foot), [("→ 5 V (J9)", "supply"), ("→ Buttons (J5)", "signal")])
+        outer = {" ".join(lines): (kind, lines) for kind, _, _, _, lines in drawn.texts}
+        self.assertEqual([outer[text][0] for text in inputs["top"]], ["signal", "supply"])
+        self.assertTrue(all(any("(J12, J13)" in line for line in outer[text][1]) for text in inputs["top"]), outer)
+        long = "Target (" + ", ".join(f"J{n}" for n in range(1, 40)) + ")"  # too long for one line: it is wrapped, and no name is cut in two
+        blocks[1].inputs[0] = long
+        drawn = dia.draw(blocks, bundles, (12, 23, 222, 120), False, draw.WORDS["en"], 0)
+        self.assertIn(long, {" ".join(lines) for _, _, _, _, lines in drawn.texts})
 
     def test_two_branches_of_an_arrow_share_one_dot_behind_its_name_and_well_before_the_heads(self) -> None:
         blocks = [draw.Block(name, name, ["R1"], at=at) for name, at in (("source", (0, 1)), ("up", (1, 0)), ("middle", (1, 1)), ("down", (1, 2)))]

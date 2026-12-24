@@ -13,7 +13,9 @@ the user still has to see and confirm the table of `ai-eda run`.
 --answer    the answers the project's run gets (requirements, pcb.placement_policy), so that the review can trace them
 --pictures  also draw into DIR, before the confirmation: the schematic as the user gets it, on A4 sheets (schematic.pdf, and a PNG of each
             sheet to look at), and the board (SVG, PNG). It writes board.json, the placement as the `board` section of a design file, in
-            which a connector that opened into the board is at an edge, turned; without --blocks also blocks.json, the division it guessed
+            which a connector that opened into the board is at an edge, turned; trial.kicad_pcb with its schematic, the board as a KiCad
+            project, to try a change on a copy of it; without --blocks also blocks.json, the division it guessed. The next run writes
+            all but the last anew
 --blocks    how the schematic is divided into blocks and what they are called (references/drawing.md)
 --python    the Python that has ai-eda; without it this one, else the one behind the `ai-eda` on PATH
 
@@ -51,7 +53,8 @@ STAGES = ("PLACEMENT", "FAB_CAPABILITY", "IR_BUILD", "CALCULATION", "SPICE", "SC
 #: run before them, so that a wrong simulation is known within seconds; the placement changes the design, and the review wants a simulation of the final one
 FIRST = ("IR_BUILD", "CALCULATION", "SPICE")
 #: the files --pictures writes; those of an earlier run are deleted first, and with them the sheets sheet01_*.png, sheet02_*.png, ...
-PICTURES = ("schematic.pdf", "schematic.svg", "schematic.png", "board_top.svg", "board_top.png", "board_bottom.svg", "board_bottom.png", "board.json", "blocks.json")
+PICTURES = ("schematic.pdf", "schematic.svg", "schematic.png", "board_top.svg", "board_top.png", "board_bottom.svg", "board_bottom.png", "board.json", "blocks.json",
+            "trial.kicad_pcb", "trial.kicad_sch", "trial.kicad_pro")
 #: SPICE's names for a device's nodes, in the order it reads them; a subcircuit's are on its .subckt line
 TERMINALS = {"D": ["anode", "cathode"], "Q": ["collector", "base", "emitter", "substrate"], "M": ["drain", "gate", "source", "bulk"]}
 PREFIXES = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
@@ -585,13 +588,28 @@ def where_it_is(note: str, pcb) -> str:
 def unlabelled_pins(message: str, ir, place) -> list[str]:
     """The connector pins that line says got no printed name, with what a text of the file's own needs: the pad's ``place`` and the board's size.
 
-    Not those of a connector that such a text (``board.silk_texts`` with its ``ref``) already labels.
+    Not those whose net such a text (``board.silk_texts`` with the connector's ``ref``) names, and none where as many further texts of
+    one or two words stand beside that connector as nets are left: "LED+" may be the pin on the net +12V, "MAX 24 V" is none.
     """
     skipped = re.search(r"pin label\(s\) skipped \([^()]*\): (.*)", message)
     if skipped is None:
         return []
-    labelled = {text.component_ref for text in ir.pcb.silkscreen if text.kind == "user"}
-    pins = [(pin, place(*pin[:2])) for pin in re.findall(r"(?:^|; )([A-Za-z]\w*\d)\.(\S+) (\S+): ", skipped.group(1)) if pin[0] not in labelled]
+
+    def plain(text: str) -> str:
+        return re.sub(r"[\s_]", "", text).upper()
+
+    texts, short, left = {}, {}, {}  # connector -> its own texts, those of them that may name a pin, its nets that no text names
+    for text in ir.pcb.silkscreen:
+        if text.kind == "user" and text.component_ref:
+            texts.setdefault(text.component_ref, set()).add(plain(text.text))
+            short.setdefault(text.component_ref, set()).update([plain(text.text)] if len(text.text.split()) < 3 else [])
+    skipped_pins = re.findall(r"(?:^|; )([A-Za-z]\w*\d)\.(\S+) (\S+): ", skipped.group(1))
+    for ref, _, net in skipped_pins:
+        left.setdefault(ref, set()).add(plain(net))
+    for ref in left.keys() & texts.keys():
+        named = left[ref] & texts[ref]
+        left[ref] = left[ref] - named if len(left[ref] - named) > len(short[ref] - named) else set()
+    pins = [(pin, place(*pin[:2])) for pin in skipped_pins if plain(pin[2]) in left[pin[0]]]
     where = ", ".join("{}.{} {}".format(*pin) + (" (its footprint has no such pad)" if at is None else " (pad at {:g}, {:g} mm)".format(*at)) for pin, at in pins)
     return [f"no printed label at {where} on the {ir.pcb.outline.width_mm:g} x {ir.pcb.outline.height_mm:g} mm board: print it with board.silk_texts, or tell the user which pad is which"] if pins else []
 
@@ -696,8 +714,6 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None, blocks
             return 2
         try:
             pictures.mkdir(parents=True, exist_ok=True)
-            for path in (*(pictures / name for name in PICTURES if name != "blocks.json"), *pictures.glob("sheet[0-9][0-9]_*.png")):  # none of an earlier run's
-                path.unlink(missing_ok=True)
         except OSError as e:
             print(f"--pictures {pictures}: {e.strerror or e}", file=sys.stderr)
             return 2
@@ -731,6 +747,11 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None, blocks
                 blocks, _ = draw_schematic.choose(circuit, blocks, pictures)
                 if blocks is not None:
                     draw_schematic.read_plan(blocks, circuit)
+                for path in (*(pictures / name for name in PICTURES if name != "blocks.json"), *pictures.glob("sheet[0-9][0-9]_*.png")):  # none of an earlier run's
+                    path.unlink(missing_ok=True)
+            except OSError as e:
+                print(f"--pictures {pictures}: {e.strerror or e}", file=sys.stderr)
+                return 2
             except ValueError as e:
                 print(e, file=sys.stderr)
                 return 2
@@ -767,6 +788,10 @@ def precheck(design: str, answers: dict[str, str], pictures: Path | None, blocks
                 if built:
                     (pictures / "board.json").write_text(board_section(ir.pcb, refs, moved, area), encoding="utf-8")
                     print(f"placement: {pictures / 'board.json'}")
+                    if (folder / f"{NAME}.kicad_pcb").is_file():  # none where ai-eda could not write one
+                        for path in (path for path in folder.glob(f"{NAME}.kicad_*") if f"trial{path.suffix}" in PICTURES):
+                            shutil.copyfile(path, pictures / f"trial{path.suffix}")
+                        print(f"board: {pictures / 'trial.kicad_pcb'}, to try a change on before the design is confirmed, in a copy: the next run writes it anew; nothing to order")
                 ir.save(folder / "ir.json")  # the drawing reads the finished design from there
                 draw(kicad, folder, pictures, called, blocks)
             except Exception as e:  # noqa: BLE001 - a picture less is no reason to lose the results printed above
@@ -792,7 +817,7 @@ def draw(kicad, folder: Path, out: Path, called: str, blocks: Path | None) -> No
         if made["problems"]:
             raise ValueError("; ".join(made["problems"][:3]))
         print(f"schematic: {shutil.copyfile(made['pdf'], out / 'schematic.pdf')}, {len(made['sheets'])} A4 sheets, the first the block diagram")
-        for line in [f"picture: {path}" for path in shots] + [f"note: {note}" for note in made["notes"] + notes]:
+        for line in [f"picture: {path}" for path in shots] + made["supplies"] + [f"note: {note}" for note in made["notes"] + notes]:
             print(line)
         if blocks is None:
             print(f"blocks: guessed; name them in {shutil.copyfile(folder / 'sheets' / draw_schematic.BLOCKS, out / 'blocks.json')} and run this again")

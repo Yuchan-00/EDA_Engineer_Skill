@@ -407,6 +407,7 @@ class Laid:
     left: int  # nodes for the arrows and texts beside the boxes
     right: int
     over: int  # nodes that the whole is too high
+    cut: int  # places where words of the titles are cut, because they are longer than a line in their box
     scale: float
     sizes: tuple
 
@@ -429,7 +430,7 @@ def lay_out(blocks: list, drawn: list, named: list, plan: tuple, area: tuple, ou
             wish = ("left", "top", "bottom", "right") if "in" in ways else ("right", "bottom", "top", "left")
             side, kind = next((s for s in wish if s in sides), None), "supply" if entry in power else "signal"
             if side is None:
-                feet[b.id].append((("→ " if "in" in ways else "") + entry + (" →" if "out" in ways else ""), "signal"))
+                feet[b.id].append((("→ " if "in" in ways else "") + entry + (" →" if "out" in ways else ""), kind))
             else:
                 outside.append((b.id, side, ways, kind, entry))
     for b in named:
@@ -448,7 +449,11 @@ def lay_out(blocks: list, drawn: list, named: list, plan: tuple, area: tuple, ou
         there = [i for i, o in enumerate(outside) if o[1] == side]
         for i in there:
             beside = sum(1 for o in outside if o[:2] == outside[i][:2]) if side in ("top", "bottom") else 1
-            outside[i] = *outside[i][:4], wrap(outside[i][4], room / beside - (1.5 if beside > 1 else 0), name_size, outline)
+            text, wide = outside[i][4], room / beside - (1.5 if beside > 1 else 0)
+            refs = re.search(r"\([^()]*\)$", text)
+            if refs and width_of(refs[0].replace(" ", "\0"), name_size, outline) <= wide:  # the connectors at its end stay together
+                text = text[:refs.start()] + refs[0].replace(" ", "\0")
+            outside[i] = *outside[i][:4], [line.replace("\0", " ") for line in wrap(text, wide, name_size, outline)]
         if side in ("top", "bottom"):
             return frame + (5 + math.ceil(0.9 + line_of(name_size) * max(len(outside[i][4]) for i in there)) if there else 0)
         return frame + (max(9, math.ceil(max(width_of(t, name_size, outline) for i in there for t in outside[i][4]) / CELL) + 3) if there else 2)
@@ -467,9 +472,9 @@ def lay_out(blocks: list, drawn: list, named: list, plan: tuple, area: tuple, ou
             c = place[t][0] - place[b.source][0]
             doors[t][0 if c > 0 else 1] += 1
         doors[b.source][1 if any(place[t][0] >= place[b.source][0] for t in b.targets) else 0] += 1
-    faces, heights = {}, [0] * rows
+    faces, heights, room = {}, [0] * rows, w * CELL - 5
+    cut = sum(len(wrap(word, room, title_size, outline)) - 1 for b in blocks for word in (b.title or b.id).split())
     for b in blocks:
-        room = w * CELL - 5
         title = wrap(b.title or b.id, room, title_size, outline)
         text = wrap(b.text, room, body_size, outline) if b.text and not brief else []
         foot = [(line, kind) for entry, kind in feet[b.id] for line in wrap(entry, room, body_size, outline)]
@@ -494,7 +499,7 @@ def lay_out(blocks: list, drawn: list, named: list, plan: tuple, area: tuple, ou
         c, r = place[b.id]
         long = max(width_of(line, title_size, outline) for line in faces[b.id][0]) / CELL + 3
         boxes[b.id] = Box(b.id, sx + c * (w + gap), sy + sum(heights[:r]) + r * between, w, heights[r], *faces[b.id], long)
-    return Laid(boxes, outside, left, right, max(0, y0 + top + used + bottom - y1), scale, sizes)
+    return Laid(boxes, outside, left, right, max(0, y0 + top + used + bottom - y1), cut, scale, sizes)
 
 
 def draw(blocks: list, bundles: list, area: tuple, outline: bool, says: dict, frame: int = 0, equal: tuple = (), power: tuple = ()) -> Diagram:
@@ -512,9 +517,9 @@ def draw(blocks: list, bundles: list, area: tuple, outline: bool, says: dict, fr
     laid = None
     for brief, plan, smaller in ((brief, plan, smaller) for brief in (False, True) for plan in plans for smaller in (1.0, 0.9, 0.8)):
         now = lay_out(blocks, drawn, named, plan, area, outline, says, frame, power, scale * smaller, brief)
-        if laid is None or now.over < laid.over:
+        if laid is None or (now.over, now.cut) < (laid.over, laid.cut):
             laid = now
-        if not laid.over:  # else with smaller letters, in other rows and columns, or without the texts, which stand on the other sheets as well
+        if not laid.over and not laid.cut:  # else with smaller letters, in other rows and columns, or without the texts, which stand on the other sheets as well
             break
     x0, y0, x1, y1 = area
     boxes, outside, left, right, scale, (_, _, name_size) = laid.boxes, laid.outside, laid.left, laid.right, laid.scale, laid.sizes

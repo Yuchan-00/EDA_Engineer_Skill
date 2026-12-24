@@ -82,6 +82,8 @@ TEXT: dict[str, dict[str, str]] = {
         "drawn": "KiCad가 그린", "spice_stage": "SPICE 단계", "exp": "기대값", "what": "분석: 벡터 (축약)", "nominal": "기준값", "measured": "측정값", "verdict": "판정", "verifies": "검증하는 요구사항",
         "no_exp": "시뮬레이션 기대값이 없습니다.", "other_checks": "계산·부품 적합성 검사", "check": "검사", "see_detail": "단계별 메시지 전문과 검사별 내용은 상세 보고서에 있습니다.",
         "layers": "층", "placed": "부품 배치 수", "tracks": "트랙 / 비아", "pcb_compile": "PCB 컴파일", "mfg": "제조 출력", "gerbers": "Gerber·드릴 파일", "nofile": "없음",
+        "width": "배선 폭과 견디는 전류",
+        "width_note": "{w} mm에 약 {a} A (IPC-2221 식, 바깥층 35 µm 동박, 온도 상승 10 °C). 더 큰 전류가 흐르는 배선은 넓힌 뒤 주문하십시오. 이것을 검사하는 단계는 없습니다.",
         "top": "앞면: F.Cu, F.Silkscreen, 외곽선", "bottom": "뒷면: B.Cu, B.Silkscreen, 외곽선 (뒤집어 본 그림)", "no_board_pic": "보드 그림 없음: kicad-cli를 찾지 못했거나 보드 파일이 없습니다.",
         "all_pass": "모든 단계가 PASS 또는 NOT_APPLICABLE입니다.", "latest": "검사별 최신 결과", "reason": "뜻과 할 일 / 도구의 메시지 (영어, 줄임)",
         "detail_intro": "단계별 결과와 요구사항 전문, 그리고 파이프라인이 쓴 보고서 {n}개를 한 문서로 묶었습니다. 파이프라인 보고서의 내용은 고치지 않았습니다.", "toc": "목차",
@@ -93,7 +95,7 @@ TEXT: dict[str, dict[str, str]] = {
         "models": "계산에 쓴 모델 (설계에 적힌 설명)", "excluded": "계산에 넣지 않은 부품: {refs}.",
         "wave": "시뮬레이션 파형", "wave_cap": "해석 {a} — ngspice 결과 파일 {f} ({n}점{s})에서 그린 것. 그림은 값을 다시 계산하지 않습니다.", "wave_stride": ", {k}점 묶음마다 첫 점과 가장 낮은 점, 가장 높은 점만 표시", "wave_some": " 벡터 {m}개 중 {d}개만 그렸습니다.",
         "no_raw": "해석 {a}: 읽을 수 있는 결과 파일 {f}이(가) 없어 파형을 그리지 못했습니다. 시뮬레이션의 판정은 위 SPICE 단계의 상태를 보십시오.",
-        "op_note": "해석 {a}의 결과는 한 점이라 파형이 없습니다. 결과 파일 {f}의 값:", "op_some": " (벡터 {m}개 중 {d}개)", "vector": "벡터", "x_time": "시간", "x_freq": "주파수", "x_sweep": "스윕",
+        "op_note": "해석 {a}의 결과는 한 점이라 파형이 없습니다.{rest} 결과 파일 {f}의 값:", "op_some": " (벡터 {m}개 중 {d}개)", "op_rest": " 전원과 신호가 모두 처음 값일 때의 정지 상태입니다.", "vector": "벡터", "x_time": "시간", "x_freq": "주파수", "x_sweep": "스윕",
         "borrowed": "아래 그림은 파이프라인 보고서 {f}의 그림을 그대로 옮긴 것입니다(상세 보고서에도 같은 그림이 있습니다).", "net_chart": "넷별 동박 길이",
         "net_chart_cap": "넷별 동박 길이 (mm): IR에 기록된 트랙 조각 길이의 합, 긴 순서로 {k}개.",
         "stopped": "실행이 끝까지 가지 않았습니다", "left_out": "설계에서 뺀 요구사항 (사용자 결정)", "older": "마지막 실행보다 오래된 보고서(다시 만들지 않음)",
@@ -124,7 +126,7 @@ TEXT: dict[str, dict[str, str]] = {
         "w_regulatory_research": "법규와 인증은 판단하지 않았습니다. 팔거나 남에게 줄 제품이면 따로 확인하십시오.",
         "w_architecture": "회로 구성은 사용자가 표를 보고 확인하는 것입니다. 이 단계가 옳다고 판정한 것은 아닙니다.",
         "w_component_selection": "실제 부품 번호와 데이터시트를 모두 확인하지는 못했습니다. 주문 전에 품번, 핀 배치, 정격을 데이터시트와 대조하십시오.",
-        "w_placement": "배치와 배선이 쓰기에 알맞은지는 판정하지 않았습니다. 커넥터가 열리는 방향과 큰 전류가 흐르는 배선의 폭을 그림에서 보십시오. 보드를 고쳤으면 고친 보드에서 새로 뽑은 Gerber로 주문하십시오.",
+        "w_placement": "배치와 배선이 쓰기에 알맞은지는 판정하지 않았습니다. 커넥터가 열리는 방향을 그림에서 보고, 배선에 흐르는 전류를 PCB 절의 '배선 폭과 견디는 전류'와 비교하십시오. 보드를 고쳤으면 고친 보드에서 새로 뽑은 Gerber로 주문하십시오.",
         "w_fab_capability": "기판 업체가 만들 수 있는 최소 폭, 간격, 구멍과 비교하지 못했습니다. 주문할 업체의 값과 비교하십시오.",
         "w_ir_build": "설계 기록 자체의 점검 가운데 통과하지 못했거나 확인하지 못한 항목이 있습니다. 항목은 상세 보고서에 있습니다.",
         "w_calculation": "부품값을 계산식으로 다시 맞춰 보지 못했거나 맞지 않습니다. 이 값들의 근거는 시뮬레이션뿐입니다.",
@@ -166,6 +168,8 @@ TEXT: dict[str, dict[str, str]] = {
         "drawn": "drawn by KiCad from", "spice_stage": "SPICE stage", "exp": "Expectation", "what": "Analysis: vector (reduction)", "nominal": "Nominal", "measured": "Measured", "verdict": "Verdict", "verifies": "Verifies",
         "no_exp": "There are no simulation expectations.", "other_checks": "Calculation and part-fit checks", "check": "Check", "see_detail": "Full stage messages and per-check details are in the detailed report.",
         "layers": "Layers", "placed": "Parts placed", "tracks": "Tracks / vias", "pcb_compile": "PCB compile", "mfg": "Manufacturing outputs", "gerbers": "Gerber and drill files", "nofile": "none",
+        "width": "Track width and the current it is good for",
+        "width_note": "{w} mm: about {a} A (IPC-2221, outer layer, 35 um copper, 10 degC rise). Widen a track with more current before you order: no stage checks it.",
         "top": "Front: F.Cu, F.Silkscreen, outline", "bottom": "Back: B.Cu, B.Silkscreen, outline (mirrored view)", "no_board_pic": "No board picture: kicad-cli was not found or the board file is missing.",
         "all_pass": "Every stage is PASS or NOT_APPLICABLE.", "latest": "Latest result per check", "reason": "What it means and what to do / the tool's message (short)",
         "detail_intro": "Full stage results and requirements, followed by {n} report(s) the pipeline wrote, bound into one document. The pipeline's reports are not edited.", "toc": "Contents",
@@ -177,7 +181,7 @@ TEXT: dict[str, dict[str, str]] = {
         "models": "Models used (as the design describes them)", "excluded": "Parts left out of the calculation: {refs}.",
         "wave": "Simulation waveform", "wave_cap": "Analysis {a} — drawn from the ngspice result file {f} ({n} point(s){s}). The picture recomputes nothing.", "wave_stride": "; of every {k} points the first, the lowest and the highest are drawn", "wave_some": " {d} of {m} vectors are drawn.",
         "no_raw": "Analysis {a}: there is no readable result file {f}, so no waveform could be drawn. For the verdict see the status of the SPICE stage above.",
-        "op_note": "Analysis {a} has a single point, so there is no waveform. Values in the result file {f}:", "op_some": " ({d} of {m} vectors)", "vector": "Vector", "x_time": "Time", "x_freq": "Frequency", "x_sweep": "Sweep",
+        "op_note": "Analysis {a} has a single point, so there is no waveform.{rest} Values in the result file {f}:", "op_some": " ({d} of {m} vectors)", "op_rest": " It is the state at rest, with every source at its first value.", "vector": "Vector", "x_time": "Time", "x_freq": "Frequency", "x_sweep": "Sweep",
         "borrowed": "The figures below are copied unchanged from the pipeline's report {f} (the detailed report holds the same figures).", "net_chart": "Copper length per net",
         "net_chart_cap": "Copper length per net (mm): the sum of the track segments recorded in the IR, the {k} longest.",
         "stopped": "The run did not finish", "left_out": "Left out of the design (the user's decision)", "older": "Report older than the last run (not rewritten)",
@@ -207,7 +211,7 @@ TEXT: dict[str, dict[str, str]] = {
         "w_regulatory_research": "Laws and certification were not judged. Look into them if the product is to be sold or given to others.",
         "w_architecture": "The circuit rests on the user's confirmation of its table. This stage does not say that it is right.",
         "w_component_selection": "Not every real part number and datasheet was checked. Before ordering, compare part numbers, pins and ratings with the datasheets.",
-        "w_placement": "Whether the placement and the tracks suit the use was not judged. See in the pictures which way connectors open and how wide the tracks with much current are. If the board was changed, order with the Gerber files exported from the changed one.",
+        "w_placement": "Whether the placement and the tracks suit the use was not judged. See in the pictures which way connectors open, and compare the current in the tracks with the figure in the section PCB. If the board was changed, order with the Gerber files exported from the changed one.",
         "w_fab_capability": "Not compared with the smallest widths, gaps and holes a board maker can make. Compare with the one you order from.",
         "w_ir_build": "Some checks of the design record itself did not pass or could not be made. The detailed report lists them.",
         "w_calculation": "The part values were not recomputed from formulas, or do not agree with them. The simulation is their only evidence.",
@@ -243,7 +247,7 @@ body { margin: 0 auto; max-width: 180mm; color: #111; font-family: "Noto Sans CJ
 h1 { font-size: 18pt; margin: 0 0 6pt; } h2 { font-size: 13.5pt; margin: 16pt 0 6pt; padding-bottom: 2pt; border-bottom: 1px solid #ccc; break-after: avoid; }
 h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
 table { border-collapse: collapse; width: 100%; margin: 6pt 0; font-size: 8.5pt; } th, td { border: 1px solid #bbb; padding: 2pt 5pt; text-align: left; vertical-align: top; }
-th { background: #eee; white-space: nowrap; } tr { break-inside: avoid; }
+th { background: #eee; white-space: nowrap; } tr { break-inside: avoid; } tr:nth-last-child(-n+2) { break-before: avoid; }
 td.k, td.PASS, td.FAIL, td.NOT_VERIFIED, td.UNRESOLVED, td.USER_INPUT_REQUIRED, td.NOT_APPLICABLE { white-space: nowrap; }
 .PASS { color: #0a6b2d; font-weight: 600; } .FAIL { color: #b00020; font-weight: 700; } .NOT_VERIFIED, .UNRESOLVED, .USER_INPUT_REQUIRED { color: #8a5a00; font-weight: 600; }
 :root { color-scheme: light; background: #fff; }
@@ -251,7 +255,7 @@ td.k, td.PASS, td.FAIL, td.NOT_VERIFIED, td.UNRESOLVED, td.USER_INPUT_REQUIRED, 
 .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3pt 10pt; margin: 6pt 0; font-size: 9pt; }
 .chips div { display: flex; justify-content: space-between; border-bottom: 1px dotted #bbb; padding: 1pt 0; }
 figure { margin: 8pt 0; text-align: center; break-inside: avoid; } figure svg { max-width: 100%; height: auto; max-height: 225mm; border: 1px solid #ddd; background: #fff; }
-figcaption { font-size: 8.5pt; color: #444; } .page { break-before: page; } figure.board svg { max-height: 88mm; } .keep { break-inside: avoid; }
+figcaption { font-size: 8.5pt; color: #444; } .page { break-before: page; } figure.board svg { max-height: 88mm; } div.board svg { max-height: 118mm; } .keep { break-inside: avoid; }
 @media screen { figure.sheet { width: min(297mm, 96vw); margin-left: calc(50% - min(148.5mm, 48vw)); } figure.sheet svg { max-height: none; } }
 @page sheet { size: A4 landscape; margin: 0; @bottom-center { content: none; } }
 @media print { figure.sheet { page: sheet; break-before: page; break-after: page; margin: 0 0 0 -58.5mm; width: 297mm; height: 209mm; overflow: hidden; }
@@ -288,8 +292,8 @@ def load_json(path: Path) -> dict:
 
 def run(cmd: list[str], timeout: float = 300.0) -> tuple[int, str]:
     env = None
-    if PRINT_FLAGS[0] in cmd and os.name != "nt" and len(os.environ.get("TMPDIR", "")) > 57 and os.access("/tmp", os.W_OK | os.X_OK):
-        env = {**os.environ, "TMPDIR": "/tmp"}  # Chromium keeps a file there and stops when the path of it is longer than 103 to 107 characters
+    if PRINT_FLAGS[0] in cmd and os.name != "nt" and len(os.fsencode(os.environ.get("TMPDIR", ""))) > 57 and os.access("/tmp", os.W_OK | os.X_OK):
+        env = {**os.environ, "TMPDIR": "/tmp"}  # Chromium keeps a file there and stops when the path of it is longer than 103 to 107 bytes
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -685,7 +689,7 @@ def waveforms_html(project: Path, name: str, ir: dict, t: dict[str, str], covere
             # where it was taken, what is judged, the nets, and last the insides of a model
             listed = list(dict.fromkeys([*names[:kind != "op"], *judged, *sorted(names, key=inside)]))
             cells = [[key_cell(f"|{n}|" if raw["complex"] and n != names[0] else n), esc(with_prefix(0.0 if abs(value[n]) < 1e-15 else value[n], unit_of[n], digits=6))] for n in listed[:40]]
-            parts.append(f'<p class="small">{esc(t["op_note"].format(a=ident, f=shown) + (t["op_some"].format(d=len(cells), m=len(listed)) if len(cells) < len(listed) else ""))}</p>'
+            parts.append(f'<p class="small">{esc(t["op_note"].format(a=ident, f=shown, rest=t["op_rest"] * (kind == "op")) + (t["op_some"].format(d=len(cells), m=len(listed)) if len(cells) < len(listed) else ""))}</p>'
                          + table([t["vector"], t["value"]], cells))
             continue
         if any(re.search(rf"해석 {re.escape(ident)}(?: \(|$)", title) for title in covered):
@@ -783,6 +787,26 @@ def track_length(track: dict) -> float:
     if b * b > a * a + chord * chord:
         half[1] = 2.0 * math.pi - half[1]
     return radius * sum(half)
+
+
+def carries(width_mm: float) -> float:
+    """The current in A that heats an outer track of 35 um copper by 10 degC: IPC-2221, with the constants of ai-eda's own circuit report (precheck.py has the same)."""
+    return 0.048 * 10 ** 0.44 * (width_mm * 0.035 / 0.0254 ** 2) ** 0.725
+
+
+def width_note(board: Path, ir: dict, t: dict[str, str]) -> str:
+    """The width of the tracks, from the narrowest to the widest, and the current that is good for, or an empty text without a track: no stage compares it with
+    the circuit's currents. They are read from the ``board`` that is packed, which may have been widened after the run; the record has them where it tells none."""
+    text = board.read_text(encoding="utf-8", errors="replace") if board.is_file() else ""
+    given: list = [float(width) for width in re.findall(r"\((?:segment|arc)\s+(?:\((?:start|mid|end)\s[^()]*\)\s*)+\(width\s+([\d.]+)\)", text)]
+    given = given or [track.get("width_mm") for track in (ir.get("pcb") or {}).get("tracks") or [] if isinstance(track, dict)]
+    widths = [width for width in given if isinstance(width, (int, float)) and width > 0]
+    ends = [min(widths), max(widths)] if widths else []
+
+    def span(texts: list[str]) -> str:
+        return "~".join(dict.fromkeys(texts))
+
+    return t["width_note"].format(w=span([f"{width:g}" for width in ends]), a=span([f"{carries(width):.1f}" for width in ends])) if ends else ""
 
 
 def copper(ir: dict) -> tuple[dict[str, int], dict[str, float], dict[str, set[str]], dict[str, int]]:
@@ -1045,8 +1069,8 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
         parts.append(f"<h3>{esc(t['other_checks'])}</h3>" + table([t["check"], t["status"], t["message"]], [[key_cell(k), status_cell(r.get("status")), esc(one_line(r.get("message"), 200))] for k, r in other]))
     sim_figures, sim_list = borrowed_html(project, "04_최종_보고서", SIM_FIGURES, t) if lang == "ko" else ("", [])
     covered = tuple(html.unescape(title) for f in sim_list for title in re.findall(r"<title>(.*?)</title>", f, re.S) if WAVE_TITLE in title)
-    parts.append(f"<h3>{esc(t['wave'])}</h3>" + sim_figures + waveforms_html(project, name, ir, t, covered))
     parts.append(f'<p class="small">{esc(t["see_detail"])}</p>')
+    parts.append(f"<h3>{esc(t['wave'])}</h3>" + sim_figures + waveforms_html(project, name, ir, t, covered))
 
     parts.append(f'<h2 class="page" id="s5">{esc(title["h_net"])}</h2>')
     nets_html, n_nets, n_routed, n_unrouted, n_shown = net_table(ir, t, limit=40)
@@ -1062,15 +1086,17 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
     parts.append(f'<h2 class="page" id="s6">{esc(title["h_pcb"])}</h2>' + edit_line)
     pcb = ir.get("pcb") or {}
     gerbers = sorted(p.name for p in (project / "gerber").glob("*")) if (project / "gerber").is_dir() else []
+    widths = width_note(project / f"{name}.kicad_pcb", ir, t)
     parts.append(table([t["item"], t["content"]], [
         [key_cell(t["layers"]), esc(", ".join(str(layer.get("name")) for layer in pcb.get("layers", []) if isinstance(layer, dict)) or "-")],
         [key_cell(t["placed"]), esc(len(pcb.get("placements", [])))], [key_cell(t["tracks"]), esc(f"{len(pcb.get('tracks', []))} / {len(pcb.get('vias', []))}")],
+        *([[key_cell(t["width"]), esc(widths)]] if widths else []),
         [key_cell(t["pcb_compile"]), stage_line("pcb", 60)], [key_cell("DRC"), stage_line("drc", 200)], [key_cell(t["mfg"]), stage_line("manufacturing_outputs", 200)],
         [key_cell(t["gerbers"]), esc(", ".join(gerbers) or t["nofile"])],
     ]))
     board_figures, _ = borrowed_html(project, "03_회로_보고서", BOARD_FIGURES, t) if lang == "ko" else ("", [])
     if board_figures:  # the pipeline's own board picture: both copper layers in colour with the part names, as in the detailed report
-        parts.append(board_figures)
+        parts.append(f'<div class="board">{board_figures}</div>')  # no higher than what the table above leaves of the page
     else:  # English report, or no stage report: KiCad's rendering of each side
         for key, caption in (("board_top", t["top"]), ("board_bottom", t["bottom"])):
             svg = inline_svg(pictures[key]) if key in pictures else None
@@ -1078,6 +1104,10 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
 
     parts.append(f'<h2 class="page" id="s7">{esc(title["h_open"])}</h2>')
     parts.append(stop_line)
+    counts: dict[str, int] = {}
+    for r in results.values():
+        counts[str(r.get("status"))] = counts.get(str(r.get("status")), 0) + 1
+    parts.append(f'<p class="small">{esc(t["latest"])}: ' + esc(", ".join(f"{k} {v}" for k, v in sorted(counts.items()))) + f". {esc(t['see_detail'])}</p>")  # below the table it stood alone on a page
     if open_stages:
         rows = []
         for s in open_stages:
@@ -1086,10 +1116,6 @@ def summary_html(project: Path, name: str, ir: dict, stages: list[dict], picture
         parts.append(table([t["stage"], t["status"], t["reason"]], rows))
     elif not stopped:  # only a finished run with every recorded stage PASS / NOT_APPLICABLE may say so
         parts.append(f"<p>{esc(t['all_pass'])}</p>")
-    counts: dict[str, int] = {}
-    for r in results.values():
-        counts[str(r.get("status"))] = counts.get(str(r.get("status")), 0) + 1
-    parts.append(f'<p class="small">{esc(t["latest"])}: ' + esc(", ".join(f"{k} {v}" for k, v in sorted(counts.items()))) + f". {esc(t['see_detail'])}</p>")
     return page(f"{t['summary_title']}: {name}", lang, "".join(parts))
 
 
@@ -1483,7 +1509,8 @@ def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], sum
     moved.update({p.resolve().relative_to(project).as_posix(): p.name for p in drawn or []})
     index, selected = delivery_index(project, name, files + (drawn or []), moved)
     t = TEXT[lang]
-    first = first_findings(project, load_json(project / "ir.json"), load_json(project / "pipeline.json"), t)
+    ir = load_json(project / "ir.json")
+    first, widths = first_findings(project, ir, load_json(project / "pipeline.json"), t), width_note(project / f"{name}.kicad_pcb", ir, t)
     notes = [n for n in notes if n not in first]
     rewritten = sorted({r["package_path"] for r in index["references"] if r["outcome"] == "included_changed"})
     outside = {r["reference"] for r in index["references"] if r["outcome"] == "outside_project"}
@@ -1494,7 +1521,7 @@ def make_zip(project: Path, name: str, stages: list[dict], notes: list[str], sum
         *[line for text in first for line in (text, "")],
         t["r_open"].format(name=name), *([t["r_sheets"].format(n=sum(p.suffix == ".kicad_sch" for p in drawn) - 1, name=name, record=RECORD)] if drawn else []), "",
         t["r_stages"], *[f"  {str(s.get('stage')):<24} {s.get('status')}" for s in stages], *([f"  {t['stopped'].upper()}: {stopped}"] if stopped else []), "",
-        t["r_not_pass"].format(summary=summary), *([""] + notes if notes else []), "",
+        t["r_not_pass"].format(summary=summary), *([f"{t['width']}: {widths}"] if widths else []), *([""] + notes if notes else []), "",
         t["r_contents"].format(out=OUT_DIR),
         *([t["r_rewritten"].format(n=len(rewritten), files=", ".join(p.split("/", 1)[1] for p in rewritten))] if rewritten else []),
         *([t["r_outside"].format(n=len(outside))] if outside else []), "",

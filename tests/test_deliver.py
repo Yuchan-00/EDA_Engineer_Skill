@@ -539,6 +539,63 @@ class DeliverTest(unittest.TestCase):
             for conditions in ({"corners": "worst case", "temperature_c": 27.0}, {"corners": "not simulated"}):
                 self.assertEqual(deliver.models_html({"details": {"conditions": conditions}}, t), "")  # nor what the record does not say
 
+    def test_the_current_the_tracks_are_good_for_is_in_the_report_and_in_the_readme(self) -> None:
+        """No stage compares it with the circuit's currents: a board for 5 A PASSes them all with tracks for 1.2 A (measured), and its Gerber files are in the zip."""
+        ko = ("배선 폭과 견디는 전류", "{} (IPC-2221 식, 바깥층 35 µm 동박, 온도 상승 10 °C). 더 큰 전류가 흐르는 배선은 넓힌 뒤 주문하십시오.")
+        en = ("Track width and the current it is good for", "{} (IPC-2221, outer layer, 35 um copper, 10 degC rise). Widen a track with more current before you order")
+        for lang, (name, words), one, several in (("ko", ko, "0.4 mm에 약 1.2 A", "0.11~0.4 mm에 약 0.5~1.2 A"), ("en", en, "0.4 mm: about 1.2 A", "0.11~0.4 mm: about 0.5~1.2 A")):
+            for widths, said in (((0.4, 0.4), one), ((0.4, 0.11, 0.25), several), ((None, 0), "")):  # it narrows a track at a pad where nothing wider gets out
+                with self.subTest(lang=lang, widths=widths), tempfile.TemporaryDirectory() as tmp:
+                    project = make_project(Path(tmp))
+                    ir = {**IR, "pcb": {**IR["pcb"], "tracks": [{**IR["pcb"]["tracks"][0], "width_mm": width} for width in widths]}}
+                    (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+                    self.assertEqual(run(str(project), "--no-pdf", "--lang", lang).returncode, 0)
+                    summary = (project / "deliverables" / (deliver.TEXT[lang]["summary_stem"] + ".html")).read_text(encoding="utf-8")
+                    with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
+                        readme = z.read("demo/README.txt").decode("utf-8")
+                    self.assertEqual(f'<td class="k">{name}</td><td>{words.format(said)}' in summary, bool(said))
+                    self.assertEqual(f"\n{name}: {words.format(said)}" in readme, bool(said))
+                    self.assertEqual((name in summary, name in readme), (bool(said),) * 2)  # nothing is said without a track
+
+    def test_a_board_widened_after_the_run_is_told_with_the_widths_it_has_now(self) -> None:
+        """The record still says 0.4 mm (measured): the reader would take the wide board for the one that is good for 1.2 A."""
+        board = """(kicad_pcb (version 20241229)
+\t(footprint "R" (fp_line (start 0 0) (end 1 0) (stroke (width 0.12) (type solid))) (fp_arc (start 0 0) (mid 1 1) (end 2 0) (stroke (width 0.1) (type solid))))
+\t(gr_line (start 0 0) (end 9 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))
+\t(segment\n\t\t(start 30.8 19)\n\t\t(end 30.8 18.95)\n\t\t(width {})\n\t\t(layer "F.Cu")\n\t\t(net "GND")\n\t)
+\t(arc (start 1 1) (mid 2 2) (end 3 1) (width {}) (layer "F.Cu") (net "VIN"))\n)
+"""
+        for widths, said in ((("3", "3"), "3 mm에 약 5.3 A"), (("0.4", "2.5"), "0.4~2.5 mm에 약 1.2~4.6 A"), (None, "0.25 mm에 약 0.9 A")):
+            with self.subTest(widths=widths), tempfile.TemporaryDirectory() as tmp:
+                project = make_project(Path(tmp))
+                ir = {**IR, "pcb": {**IR["pcb"], "tracks": [{**IR["pcb"]["tracks"][0], "width_mm": 0.25}]}}
+                (project / "ir.json").write_text(json.dumps(ir), encoding="utf-8")
+                if widths:
+                    (project / "demo.kicad_pcb").write_text(board.format(*widths), encoding="utf-8")
+                self.assertEqual(run(str(project), "--no-pdf").returncode, 0)
+                with zipfile.ZipFile(project / "demo_deliverables.zip") as z:
+                    self.assertIn(f"\n배선 폭과 견디는 전류: {said} (IPC", z.read("demo/README.txt").decode("utf-8"))
+                self.assertIn(said, (project / "deliverables" / (deliver.TEXT["ko"]["summary_stem"] + ".html")).read_text(encoding="utf-8"))
+
+    def test_the_counts_of_the_last_section_stand_above_its_table(self) -> None:
+        """Below it the sentence stood alone on the last page of an English summary (measured)."""
+        for lang in ("ko", "en"):
+            t = deliver.TEXT[lang]
+            with tempfile.TemporaryDirectory() as tmp:
+                section = deliver.summary_html(make_project(Path(tmp)), "demo", IR, STAGES, {}, lang, {}).split('id="s7"', 1)[1]
+            self.assertEqual(section.count(t["latest"]), 1)
+            self.assertLess(section.index(t["latest"]), section.index("<table"))
+
+    def test_where_the_messages_are_is_said_under_the_verdicts_and_not_after_the_pictures(self) -> None:
+        """After the last waveform the sentence stood alone on a page (measured)."""
+        for lang in ("ko", "en"):
+            t = deliver.TEXT[lang]
+            with tempfile.TemporaryDirectory() as tmp:
+                section = deliver.summary_html(make_project(Path(tmp)), "demo", IR, STAGES, {}, lang, {}).split('id="s4"', 1)[1].split('id="s5"', 1)[0]
+            self.assertEqual(section.count(t["see_detail"]), 1)
+            self.assertLess(section.index(f"<th>{t['measured']}</th>"), section.index(t["see_detail"]))
+            self.assertLess(section.index(t["see_detail"]), section.index(f"<h3>{t['wave']}</h3>"))
+
     def test_what_makes_a_zip_too_large_to_mail_is_said(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "demo.zip"
@@ -696,8 +753,12 @@ class WaveformTest(unittest.TestCase):
         raw = raw_text("Operating Point", ["v(out)", "i(vusb)", "v#branch", "v(hp)", "@q1[p]"], [[3.300125, -0.0113265, 2.5e-5, -7.2e-78, 1.04486e-3]])
         self.assertEqual(re.findall(r'<td class="k">([^<]*)</td><td>([^<]*)</td>', self.drawn({"id": "bias", "kind": "op"}, raw)),
                          [("v(out)", "3.30012 V"), ("i(vusb)", "-11.3265 mA"), ("v#branch", "25 µA"), ("v(hp)", "0 V"), ("@q1[p]", "1.04486 mW")])
+        for lang, words in (("ko", "해석 bias의 결과는 한 점이라 파형이 없습니다. 전원과 신호가 모두 처음 값일 때의 정지 상태입니다. 결과 파일 spice/bias/demo.op.raw의 값:"),
+                            ("en", "so there is no waveform. It is the state at rest, with every source at its first value. Values in the result file spice/bias/demo.op.raw:")):
+            self.assertIn(words, self.drawn({"id": "bias", "kind": "op"}, raw, lang))  # else a supply that starts at 0 V makes a table of zeros a riddle
         single = self.drawn({"id": "tone", "kind": "ac"}, raw_text("AC Analysis", ["frequency", "v(out)"], [[1000.0, 0.5]], is_complex=True))
         self.assertEqual(re.findall(r'<td class="k">([^<]*)</td><td>([^<]*)</td>', single), [("frequency", "1 kHz"), ("|v(out)|", "500 mV")])
+        self.assertIn("so there is no waveform. Values in the result file", single)  # one frequency is no state at rest
 
     def test_a_long_table_begins_with_what_is_judged_and_says_what_is_left_out(self) -> None:
         names = ["v(xu1.5)", "i(b.xu1.bah)", *(f"v(n{i})" for i in range(44)), "v(+3.3v)"]
@@ -1130,9 +1191,9 @@ class ProgramsTest(unittest.TestCase):
                 self.assertEqual([p.name for p in Path(tmp).iterdir() if p.is_dir()], [])
 
     def test_a_deep_temp_folder_does_not_stop_the_browser(self) -> None:
-        """Chromium ends without a picture or a PDF when the path of a file it keeps there gets too long (measured: 63 characters of TMPDIR)."""
-        browser, deep = ["browser", *deliver.PRINT_FLAGS], "/tmp/" + "x" * 60
-        for cmd, folder, short in ((browser, deep, os.name != "nt"), (browser, "/tmp/x", False), (["kicad-cli"], deep, False)):
+        """Chromium ends without a picture or a PDF when the path of a file it keeps there gets too long (measured: 63 bytes of TMPDIR)."""
+        browser, deep, korean = ["browser", *deliver.PRINT_FLAGS], "/tmp/" + "x" * 60, "/tmp/" + "임시" * 10  # of 65 bytes each
+        for cmd, folder, short in ((browser, deep, os.name != "nt"), (browser, korean, os.name != "nt"), (browser, "/tmp/" + "x" * 20, False), (["kicad-cli"], deep, False)):
             with mock.patch.dict(os.environ, {"TMPDIR": folder, "KEPT": "1"}), mock.patch.object(deliver.subprocess, "run", return_value=subprocess.CompletedProcess(cmd, 0, "", "")) as started:
                 self.assertEqual(deliver.run(cmd), (0, ""))
             env = started.call_args[1]["env"]

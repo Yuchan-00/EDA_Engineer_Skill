@@ -117,7 +117,7 @@ def pads_of(at: SimpleNamespace, shape: SimpleNamespace) -> SimpleNamespace:
 def design(components: list, nets: dict, expectations: tuple = (), requirements: tuple = (), stimuli: tuple = (), results: tuple = (), texts: tuple = (), swept: str = "",
            elements: tuple = ()) -> SimpleNamespace:
     return SimpleNamespace(
-        pcb=board(silkscreen=[SimpleNamespace(kind=kind, component_ref=ref) for kind, ref in texts]),
+        pcb=board(silkscreen=[SimpleNamespace(kind=kind, component_ref=ref, text=text) for kind, ref, text in texts]),
         validation=SimpleNamespace(latest_by_check=lambda: {r.check_id: r for r in results}),
         components=components,
         nets=[SimpleNamespace(name=n, kind=SimpleNamespace(value="ground" if n.endswith("GND") else "power" if n[0] in "+V" else "signal"), serves_requirements=[],
@@ -652,9 +652,11 @@ class ReadingTest(unittest.TestCase):
         board = "on the 43.87 x 26.62 mm board: print it with board.silk_texts, or tell the user which pad is which"
         pads = "TB1.1 V+ (pad at 17.21, 20.5 mm), TB1.2 GND (pad at 17.21, 21.5 mm)", "TB2.10 COIL_SW (pad at 17.21, 29.5 mm)"
         self.assertEqual(precheck.unlabelled_pins(said, design([], {}), place), [f"no printed label at {', '.join(pads)} {board}"])
-        labelled = design([], {}, texts=(("user", "TB1"), ("reference", "TB2"), ("user", None)))
-        self.assertEqual(precheck.unlabelled_pins(said, labelled, place), [f"no printed label at {pads[1]} {board}"])  # the file's own texts name the pads of TB1
-        self.assertEqual(precheck.unlabelled_pins(said, design([], {}, texts=(("user", "TB1"), ("user", "TB2"))), place), [])
+        for texts, left in (((("user", "TB1", "+"), ("user", "TB1", "-"), ("reference", "TB2", "TB2"), ("user", None, "COIL SW")), pads[1]),  # the file's own texts name the pads of TB1
+                            ((("user", "TB1", "v +"), ("user", "TB2", "COIL SW")), pads[0].partition("), ")[2]), ((("user", "TB1", "SUPPLY"),), ", ".join(pads)), ((("user", "TB2", "K1"),), pads[0]),
+                            ((("user", "TB1", "SUPPLY"), ("user", "TB1", "MAX 24 V")), ", ".join(pads))):  # words, not the names of two poles
+            self.assertEqual(precheck.unlabelled_pins(said, design([], {}, texts=texts), place), [f"no printed label at {left} {board}"])
+        self.assertEqual(precheck.unlabelled_pins(said, design([], {}, texts=(("user", "TB1", "V+"), ("user", "TB1", "-"), ("user", "TB2", "coil_sw"))), place), [])
         self.assertEqual(precheck.unlabelled_pins(said.partition("; silkscreen: pin")[0], design([], {}), place), [])
         other = said.replace("TB1.1 V+", "J_PWR1.1 V+").replace("TB1.2 GND", "Jx2.2 GND")
         self.assertIn("at J_PWR1.1 V+ (pad at 17.21, 20.5 mm), Jx2.2 GND (pad at 17.21, 21.5 mm), TB2.10 COIL_SW (", precheck.unlabelled_pins(other, design([], {}), place)[0])
@@ -879,9 +881,10 @@ class RealRunTest(unittest.TestCase):
             self.assertRegex(out, r"\nBOARD [\d.]+ x [\d.]+ mm, 2 copper layers, tracks 0.4 mm wide, good for about 1.2 A")
             self.assertNotIn(tmp + os.sep + "precheck_", out)
             self.assertEqual({p.name for p in Path(tmp).iterdir()} - {"org.kicad.kicad"}, {"design.json", "look"})  # the first is kicad-cli's own
-            drawn = ["blocks.json", "board.json", "board_bottom.png", "board_bottom.svg", "board_top.png", "board_top.svg", "notes.txt", "schematic.pdf", "sheet01_design.png", "sheet02_circuit.png"]
+            drawn = ["blocks.json", "board.json", "board_bottom.png", "board_bottom.svg", "board_top.png", "board_top.svg", "notes.txt", "schematic.pdf", "sheet01_design.png", "sheet02_circuit.png",
+                     "trial.kicad_pcb", "trial.kicad_pro", "trial.kicad_sch"]
             if "\nnote: no pictures of the sheets: no Chromium-family browser found" in out:
-                drawn = drawn[:-2]
+                drawn = [name for name in drawn if not name.startswith("sheet")]
             self.assertEqual(sorted(p.name for p in look.iterdir()), drawn)
             self.assertIn(f"\nschematic: {look / 'schematic.pdf'}, 2 A4 sheets, the first the block diagram\n", out)
             self.assertIn(f"\nblocks: guessed; name them in {look / 'blocks.json'} and run this again\n", out)
@@ -895,6 +898,9 @@ class RealRunTest(unittest.TestCase):
             self.assertEqual(json.loads(mine.read_text(encoding="utf-8")), blocks)
             self.assertIn(f"\nblocks: as in {mine}\n", out)
             blocks["blocks"][0]["parts"].pop()
+            changed = look / "trial.kicad_pcb"
+            self.assertIn(f"\nboard: {changed}, to try a change on before the design is confirmed, in a copy: the next run writes it anew; nothing to order\n", out)
+            changed.write_text("tried here", encoding="utf-8")
             given = Path(tmp) / "given.json"
             for file, args in ((mine, ()), (given, ("--blocks", str(given)))):
                 file.write_text(json.dumps(blocks, ensure_ascii=False), encoding="utf-8")
@@ -902,6 +908,7 @@ class RealRunTest(unittest.TestCase):
                 self.assertEqual((code, len(out.splitlines())), (2, 1), out)  # told before the simulation
                 self.assertIn("blocks: in no block are ", err)
                 self.assertIn(str(file), err)
+                self.assertEqual(changed.read_text(encoding="utf-8"), "tried here")  # what cannot be drawn anew stays
             code, out, err = self.check(str(look), self.example(), "--pictures", str(look), name="board.json")
             self.assertEqual((code, out), (2, ""))
             self.assertIn("which is the design file", err)
@@ -910,6 +917,21 @@ class RealRunTest(unittest.TestCase):
             code, out, err = self.check(tmp, self.example(), "--pictures", str(Path(tmp) / "a file"))
             self.assertEqual((code, out), (2, ""))  # before anything runs, not after all of it
             self.assertIn("a file", err)
+
+    def test_a_board_that_could_not_be_written_is_not_named(self) -> None:
+        def part(ref: str, symbol: str, footprint: str) -> dict:
+            return {"ref": ref, "value": ref, "symbol": symbol, "footprint": footprint, "spice": {"exclude": True, "exclude_reason": "no model"}}
+
+        parts = [part("J1", "Connector_Generic:Conn_01x04", "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"), part("U1", "Amplifier_Operational:MCP6002-xSN", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")]
+        nets = {"+5V": ("power", "J1.1 U1.8"), "GND": ("ground", "J1.2 U1.4"), "IN": ("signal", "J1.3 U1.3 U1.5"), "OUT": ("signal", "J1.4 U1.1 U1.2"), "OTHER": ("signal", "U1.6 U1.7")}
+        data = {**self.example(), "components": parts, "nets": [{"name": name, "kind": kind, "pins": pins.split()} for name, (kind, pins) in nets.items()]}
+        data = {key: data[key] for key in ("format", "title", "topology", "components", "nets")}
+        data["topology"] = {"name": "followers", "domains": ["analog"], "rationale": "two in one package"}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = self.check(tmp, data, "--pictures", str(Path(tmp) / "look"))
+            self.assertEqual((code, err), (1, ""), out)
+            self.assertIn("\nFAIL compile.kicad_pcb: ", out)
+            self.assertEqual(("\nboard: " in out, [p.name for p in (Path(tmp) / "look").glob("trial*")]), (False, []), out)
 
     def test_a_terminal_that_opens_into_the_board_is_at_an_edge_in_board_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
