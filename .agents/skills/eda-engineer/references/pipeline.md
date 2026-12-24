@@ -16,7 +16,7 @@ The run stops at the first stage whose outcome is USER_INPUT_REQUIRED or that ca
 | 1 | requirement_analysis | baseline checklist; with `--llm` the model extracts requirements from the request text | extraction confirmed by the user (with `--llm` it is USER_INPUT_REQUIRED until then) | no LLM or empty request: no result is written, free text not parsed; the model call failed | - | requirements.extraction (only with `--llm`) |
 | 2 | missing_information | required checklist questions still open? | none open and the extraction confirmed | none open but no LLM analysis | - | (none) |
 | 3 | regulatory_research | official texts (fetched only with `--online`; copies archived by an earlier online run are read offline), applicability, compliance | never: `regulatory.compliance` is ALWAYS NOT_VERIFIED, so the stage is at best NOT_VERIFIED (check level: `regulatory.sources` PASS when every text is archived and every quote found; `regulatory.applicability` PASS when all candidates are decided and grounded) | offline without an archive; undecided or ungrounded candidates | a claimed quote missing from the archived text (`regulatory.sources`) | regulatory.scope, regulatory.sources, regulatory.applicability, regulatory.compliance, regulatory.research (+ regulatory.proposals for model proposals) |
-| 4 | architecture | template selection; `confirm_design` table; on `yes` the design is applied | template inputs still equal the requirements (`design.inputs_vs_requirements`) | proposals applied, nothing verified | inputs changed since (`repair=human`) | design.inputs_vs_requirements |
+| 4 | architecture | the `--design` file, else template selection; `confirm_design` table; on `yes` the design is applied (into an empty design only) | template or file inputs still equal the requirements (`design.inputs_vs_requirements`) | proposals applied, nothing verified | inputs changed since (`repair=human`) | design.inputs_vs_requirements |
 | 5 | component_selection | part existence = worst of six sub-checks (symbol, footprint, datasheet pointer, archived datasheet, MPN verbatim in it, catalog row: NOT_APPLICABLE without `--catalog`) and datasheet facts | every sub-check PASS (the first fetch needs `--online`; an archived, hash-verified copy also passes offline) | not fetched and not archived; an HTML page; facts not grounded | - | component.existence.`<ref>`, component.facts.`<ref>` (`.llm` for model facts), component.candidates |
 | 6 | placement | deterministic placement + maze routing proposal | - (no result of its own) | always: a proposal is not evidence | - | (none) |
 | 7 | fab_capability | fab limits from `--fab-capability FILE` grounded on the archived page; without the file, limits already in the IR are re-verified against the archive | every limit grounded (or re-verified) | page not obtained / no board; without a file and without IR limits no result at all | - | mfg.capability_source |
@@ -30,7 +30,7 @@ The run stops at the first stage whose outcome is USER_INPUT_REQUIRED or that ca
 | 15 | manufacturability | board geometry vs the fab limits in the IR | compared and within limits | no board / limits not proven | below the fab minimums (`fab_capability_shortfall`) | mfg.capability |
 | 16 | manufacturing_outputs | BOM, CPL, gerbers, drill, 3D exports | all compiled and checked | export skipped (no kicad-cli / no board) | an output check FAIL | compile.bom, compile.cpl, compile.gerber, compile.drill, mfg.gerber, mfg.drill |
 | 17 | independent_review | 14 review areas comparing IR, artifacts, tool reports and requirements | every area PASS | a needed artifact or tool report missing | a mismatch (details name both sides) | review.* (14, listed below) |
-| 18 | repair | deterministic loop: regenerate artifacts, re-run tools (max 5 iterations) | every action succeeded, no failures left | an action failed | findings stay unresolved, or a strategy changed the IR | repair.loop |
+| 18 | repair | deterministic loop: regenerate artifacts, re-run tools (max 5 iterations) | every action succeeded, no failures left | an action failed; also with nothing to repair (`0 iteration(s), ... stopped: no failures`), when the review it repeats is NOT_VERIFIED, as in every offline run | findings stay unresolved, or a strategy changed the IR | repair.loop |
 | 19 | release | evidence audit of the latest result per check id | all PASS or NOT_APPLICABLE, tool-backed, about this IR version | otherwise ("not releasable: ...") | the overall status when it is FAIL | (none: a stage verdict only) |
 
 Stage line format: `<stage padded to 24> <STATUS padded to 20> <message>`. Review areas (stage 17):
@@ -47,7 +47,7 @@ An empty set of results aggregates to NOT_VERIFIED ("absence of evidence is not 
 without a `tool` is an opinion; RELEASE rejects a PASS opinion. UNRESOLVED is a measurement that could not
 be judged: its bias bracket or sweep-interpolation bracket straddles the limit (the message names the
 remedy: a lower tran step, a faster carrier, whole periods, a sweep point at `at`, or a wider tolerance), no
-usable tolerance, a one-sided bound given beside a tolerance, or a review check that raised.
+usable tolerance, or a review check that raised.
 
 ## Repair categories (`details.repair` on a FAIL)
 
@@ -125,7 +125,8 @@ command: the agent types it, so "only when the user asked for the flag" is the a
 | `ai-eda doctor --online` | secret_access (sends the OpenRouter key once to read its limit) |
 | `--answer extract_datasheet_facts=yes`, `--answer propose_regulations=yes` | not an approval: a billed model call spent under the budget or subscription above (needs `--llm`) |
 
-No flag exists for the other eight; they are never done by the tool and must not be done by the agent.
+No flag exists for the other eight; they are never done by the tool and must not be done by the agent. One exception:
+`system_install` of a missing tool, after the user agreed in chat to that very command.
 Without `--llm` the pipeline makes no model call; without `--online` nothing is fetched (no outbound socket
 for sources). The only other outbound connections are model calls (`--llm openrouter` or a remote `--llm openai_compat`,
 approved by the budget flags; `--llm claude` / `--llm codex` spawn the user's own CLI; a local `--llm openai_compat`

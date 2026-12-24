@@ -11,25 +11,30 @@ of: `kicad-cli` (KiCad 10 or newer), `KiCad library tables`, `KiCad libraries`, 
 installer per platform (for example `winget install --id KiCad.KiCad -e`, `brew install --cask kicad`,
 `sudo apt install libngspice0 ngspice`).
 
-## 2. Propose, never install
+## 2. Propose; install only by the command the user agreed to
 
 Installing software is `system_install`: tell the user what is missing, quote the doctor's hint, and wait
-for their decision. If they decline, continue with what exists:
+for their decision; run it yourself only when they agreed to that very command. If they decline, continue with what exists:
 
-- `kicad tables: MISSING ... - run ai-eda setup-kicad` only: `ai-eda setup-kicad` writes the two global
+- `kicad tables: MISSING ...` with a hint to run `ai-eda setup-kicad`, and nothing else missing: `ai-eda setup-kicad` writes the two global
   library tables when absent and never changes an existing one (no install; ask first anyway, it writes into
-  the user's KiCad settings). A `MISSING ... (no KiCad settings folder: ...)` line without that suffix means
+  the user's KiCad settings). A `MISSING ... (no KiCad settings folder: ...)` line without that hint means
   the named environment variable must be fixed first; setup-kicad would exit 1.
 - `kicad-cli` missing but `kicad libs` found: the pipeline still runs; schematic and board are compiled from
   the IR; ERC, DRC and the gerber/drill stage are NOT_VERIFIED, KiCad's STEP/GLB/render exports are skipped
-  with a note only (the built-in 3D preview still compiles). Say so in "Tools not run and why".
-- `kicad libs: NOT FOUND` (no KiCad at all): no template can build, because every part's symbol and
+  with a note only (the built-in 3D preview still compiles). Say so in "Tools not run and why". The pre-check of a design
+  file then ends with exit 1 because ERC and DRC are NOT_VERIFIED: judge the lines it does print, and tell the user with
+  the table what nobody checked. The A4 sheets of `drawing.md` are not drawn either: the zip holds the tool's own KiCad files.
+- `kicad libs: NOT FOUND` (no KiCad at all): no template and no design file can build, because every part's symbol and
   footprint are copied from the KiCad library. Measured: the ARCHITECTURE stage prints
   `template divider not proposed: symbol Device:R not found in the KiCad libraries []`, the design stays
   empty, the review FAILs with `requirements not traced to any component` and the run exits 1. There is
   nothing to design until KiCad 10 is installed; do not describe that run as a design.
+  A design file is refused the same way before the pipeline starts (exit 2, `--design: symbol Device:C not found
+  in the KiCad libraries [...]`). Only the installed one-file libraries (`symbols/Device.kicad_sym`) are read: the
+  source repository's `Device.kicad_symdir/` folders count as no library (measured on the KiCad 10.0.9 sources).
 - `ngspice` missing: the SPICE stage is NOT_VERIFIED; every expectation stays unverified. The optional
-  standalone `ngspice` executable is not a fallback the pipeline uses. `NGSPICE_DLL=<absolute path>` points
+  standalone `ngspice` executable is not a fallback the pipeline uses. The pre-check ends with exit 1 for the same reason. `NGSPICE_DLL=<absolute path>` points
   the tool at a `libngspice` the user already has.
 
 ## 3. Checks you can still run by hand on the compiled files

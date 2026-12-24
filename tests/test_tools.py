@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Yuchan (github.com/Yuchan-00). MIT License with Commons Clause (no selling) - see LICENSE.
-"""Repository checks (PLAN G2, G5), stdlib only. Run from the repository root:  python -m unittest discover -s tests"""
+"""Repository checks, stdlib only. Run from the repository root:  python -m unittest discover -s tests"""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import check_report  # noqa: E402
 
 FULL = "\n".join(f"## {title}\n\ntext\n" for title in check_report.SECTIONS)
-#: G5: scripts we ship or run take list arguments, never evaluate text and open no network connection before approval
-FORBIDDEN = re.compile(r"shell=True|\beval\(|\bexec\(|urllib|requests|httpx")
+#: scripts we ship or run take list arguments, never evaluate text and open no network connection
+FORBIDDEN = re.compile(r"shell=True|os\.(?:system|popen)\(|\beval\(|\bexec\(|\burllib\b|\brequests\b|\bhttpx\b|\bsocket\b|\bhttp\.client\b|\bftplib\b|\bsmtplib\b|\bwebbrowser\b")
 
 
 def run_tool(report: str) -> tuple[int, str]:
