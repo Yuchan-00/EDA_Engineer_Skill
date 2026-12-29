@@ -1,60 +1,35 @@
 # Copyright (c) 2026 Yuchan (github.com/Yuchan-00). MIT License with Commons Clause (no selling) - see LICENSE.
-# The skill's checks on every Python deliver.py promises (3.8 or newer), and its facts against the reference
-# system's source at the commit references/pipeline.md names. No KiCad, ngspice or browser is installed here.
+# The skill is one page in two folders. Both copies must be the same, and a host must be able to load it.
 name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: tests (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04]
-        python: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13"]
-        include:
-          - os: windows-latest
-            python: "3.12"
-          - os: macos-latest
-            python: "3.12"
-    env:
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - name: portability rules and the byte-identical .claude copy
-        run: python tools/check_skill_portable.py
-      - name: tests (stdlib unittest; the contract tests skip without a reference checkout)
-        run: python -m unittest discover -s tests -v
-
-  contract:
-    name: skill facts vs AI_EDA_Engineer source
+  skill:
     runs-on: ubuntu-latest
-    env:
-      # keep in step with the commit named at the top of references/pipeline.md
-      AI_EDA_ENGINEER_COMMIT: 54a7351824ab7a217d18f7461aa7a6e1fa6ffd99
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: Yuchan-00/AI_EDA_Engineer
-          ref: ${{ env.AI_EDA_ENGINEER_COMMIT }}
-          path: reference
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: the pinned commit is the one pipeline.md names
-        run: grep -q "commit ${AI_EDA_ENGINEER_COMMIT:0:7}" .agents/skills/eda-engineer/references/pipeline.md
-      - name: contract tests
-        env:
-          AI_EDA_ENGINEER_SRC: reference
-        run: python -m unittest tests.test_contract -v
+      - name: both copies are the same
+        run: diff -r .agents/skills/eda-engineer .claude/skills/eda-engineer
+      - name: the front matter can be read, and the files the READMEs link to exist
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, yaml
+          text = pathlib.Path('.agents/skills/eda-engineer/SKILL.md').read_text(encoding='utf-8')
+          assert text.startswith('---\n'), 'SKILL.md must begin with the front matter'
+          head = yaml.safe_load(text.split('---')[1])
+          assert head['name'] == 'eda-engineer', head['name']
+          assert 0 < len(head['description']) <= 1024, len(head['description'])
+          for name in ('README.md', 'README.ko.md'):
+              page = pathlib.Path(name).read_text(encoding='utf-8')
+              for link in re.findall(r'\]\(([^)#]+)\)|src="([^"]+)"', page):
+                  link = link[0] or link[1]
+                  if '://' not in link:
+                      assert pathlib.Path(link).exists(), f'{name}: {link}'
+          PY

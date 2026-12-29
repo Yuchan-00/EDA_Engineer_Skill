@@ -2,96 +2,95 @@
 
 # EDA Engineer Skill
 
-**Verification-first electronics design for AI agents**
+**One page of instructions for an AI agent that designs electronics**
 
 [![License: MIT + Commons Clause](https://img.shields.io/badge/license-MIT%20%2B%20Commons%20Clause-blue)](LICENSE)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-SKILL.md-black)](.agents/skills/eda-engineer/SKILL.md)
-[![Hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%7C%20Codex-555)](#supported-hosts)
+[![Hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%7C%20Codex-555)](#install)
 
-[Skill](.agents/skills/eda-engineer/SKILL.md) / [Pipeline](.agents/skills/eda-engineer/references/pipeline.md) / [Answers](.agents/skills/eda-engineer/references/answers.md) / [한국어](README.ko.md)
+[Skill](.agents/skills/eda-engineer/SKILL.md) (Korean) / [한국어](README.ko.md)
 
 </div>
 
-The `eda-engineer` skill lets an AI agent design, simulate and check small electronic circuits through the
-`ai-eda` CLI of the AI EDA Engineer reference system - KiCad schematic and PCB, ngspice simulation, ERC/DRC,
-BOM/CPL and an independent review. Every number has a provenance, every verdict comes from a tool, and
-"we could not check" is its own status.
+`eda-engineer` tells an AI agent how to design a small electronic circuit and hand it over: KiCad schematic, board, order files and a build guide.
+There is no program in it. The whole skill is one page, [SKILL.md](.agents/skills/eda-engineer/SKILL.md), written in Korean; the agent answers in the user's language. There are no templates either: the agent designs the circuit for the request.
 
-## Quick start
+Earlier versions drove the `ai-eda` CLI of [AI EDA Engineer](https://github.com/Yuchan-00/AI_EDA_Engineer). That program is no longer needed; the last such version is [commit 817e3ce](https://github.com/Yuchan-00/EDA_Engineer_Skill/tree/817e3ce).
 
-Copy the skill into the folder your agent loads skills from:
+## What it asks of the agent
+
+- **Think about the device first.** A piano plays chords: list what anyone expects of such a device, ask before leaving a core expectation out, and name what was left out and why.
+- **Ask once before building a board, or when mains is involved.** Where it is used, supply, parts at hand and soldering skill in one message; after the answer the work is finished in one go.
+- **Draw to be read.** Every sheet is A4, the first is a block diagram, the next ones are circuits in textbook style.
+- **Choose parts that can be bought and soldered.** Pin numbers and ratings come from data sheets, not from memory.
+- **Check with tools.** ngspice including the bad cases, KiCad's ERC and DRC; what could not be checked is reported as not checked.
+- **Hand over something that can be built.** One guide with the shopping list, assembly, first power-on and limits.
+
+## What the drawings look like
+
+Drawings an agent handed over while working with this skill. Above: "an LED blinker with a 555 timer"; below: "a door lock that opens with an RFID card". The requests were in Korean, so the sheets are in Korean.
+
+| Sheet 1: block diagram | Sheet 2: circuit in textbook style |
+|---|---|
+| <img src="docs/blinker-1.png" alt="Block diagram of the LED blinker: supply, timing, 555 timer, LED"> | <img src="docs/blinker-2.png" alt="Schematic of the LED blinker, four stages from battery to LED"> |
+| <img src="docs/doorlock-1.png" alt="Block diagram of the RFID door lock: adapter, card reader, Arduino, lock driver, buzzer, button"> | <img src="docs/doorlock-2.png" alt="Schematic of the RFID door lock, six stages"> |
+
+## Install
+
+Run this in your copy of this repository, with the folder of your project in place of `../my-project`.
+
+Claude Code:
 
 ```bash
-# Claude Code
-cp -r .claude/skills/eda-engineer <your-project>/.claude/skills/
-# Codex (and other Agent Skills loaders)
-cp -r .agents/skills/eda-engineer <your-project>/.agents/skills/
+mkdir -p ../my-project/.claude/skills && cp -r .claude/skills/eda-engineer ../my-project/.claude/skills/
 ```
 
-- The skill drives the `ai-eda` CLI; install the [AI EDA Engineer](https://github.com/Yuchan-00/AI_EDA_Engineer) reference system first ([what the skill expects](.agents/skills/eda-engineer/SKILL.md)).
-- ERC / DRC need `kicad-cli` (KiCad 10+); SPICE needs a shared ngspice library ([details](.agents/skills/eda-engineer/references/pipeline.md)).
-- No CLI at hand: [working without the CLI](.agents/skills/eda-engineer/references/without-cli.md).
-
-Then ask in plain words - "design a 12 V to 5 V divider", "회로 설계해 줘". Under the hood the skill runs:
+Codex and other tools that read Agent Skills:
 
 ```bash
-ai-eda new divider --dir ./divider --request "12 V to 5 V unloaded divider"
-ai-eda run ./divider/ir.json --answer application="bench reference" --answer jurisdiction=EU \
-  --answer input_voltage="12 V" --answer output_voltage="5 V" --no-pdf      # stops at the design table
-ai-eda run ./divider/ir.json --answer confirm_design=yes --no-pdf            # only after you confirm it
-ai-eda stage-reports ./divider/ir.json && ai-eda report ./divider/ir.json
-python <skill>/scripts/deliver.py ./divider --lang en                       # two PDF reports + one zip
+mkdir -p ../my-project/.agents/skills && cp -r .agents/skills/eda-engineer ../my-project/.agents/skills/
 ```
 
-## Description
+If your project still has an earlier version, delete its `eda-engineer` folder first.
 
-- Requirements to KiCad project in one confirmed step: templates or a design file (`ai-eda run --design FILE.json`), shown as a table you confirm before anything enters the design.
-- Purchasable part values: resistors, capacitors and inductors placed at IEC 60063 E-series values, and the circuit judged with them.
-- Simulation with ngspice against stated expectations; waveforms in the reports.
-- ERC and DRC from `kicad-cli`, never from the model.
-- Deterministic placement and routing in the reference system, with every track and via traceable to its rule.
-- Hand-over: a summary report and a detailed report (PDF, Korean or English) and one zip with the KiCad project, Gerbers, drill files, BOM, CPL and reports.
-- Hard limits: no installing, buying, uploading or pushing on the agent's own; no confirming a design for the user; part facts read from the manufacturer's datasheet, never from memory.
+The machine the agent works on needs [KiCad 10](https://www.kicad.org/) and [ngspice](https://ngspice.sourceforge.io/). With web search the agent looks up parts and data sheets itself.
+Then ask in plain words, for example "I want to see my room's temperature on my phone, with an ESP32".
+To make sure the skill is used, put its name first: `/eda-engineer` in Claude Code, `$eda-engineer` in Codex.
 
-## Supported hosts
+## Trial
 
-| Host | Skill folder | Notes |
+In December 2026 the same AI got the same requests once with this skill and once without it. Another AI had written the requests and the user's answers beforehand. Two judges (AI as well), who were not told which was which, opened and checked the files and scored them out of 10.
+
+| Request | with | without |
 |---|---|---|
-| Claude Code | `.claude/skills/eda-engineer/` | byte-identical copy of the `.agents` folder |
-| Codex | `.agents/skills/eda-engineer/` | `agents/openai.yaml` for Codex-only metadata |
-| Other Agent Skills loaders | `.agents/skills/eda-engineer/` | loads `SKILL.md` by its description |
+| Ten white LEDs on a 12 V adapter | 9.0 | 8.4 |
+| Ripple of a bridge rectifier, simulated | 9.0 | 8.0 |
+| ESP32-S3 development board with order files | 8.1 | 8.5 |
+| Room sensor that runs for months on a battery | 7.2 | 8.1 |
+| **Mean of the four** | **8.3** | **8.2** |
+| LED blinker with a 555 timer | 8.5 | 8.7 |
+| Door lock with RFID cards | 9.0 | 8.5 |
 
-## Documentation
+- The overall scores are nearly the same. What clearly gets better is the schematic: two other judges, who saw only the drawings, found the one made with this skill easier to read in all eight comparisons of the first four requests (how easily the circuit can be read: 8.9 against 6.8 on average).
+- The two larger jobs with a new board went to the side without the skill.
+- Every request was served only once, so a difference within half a point can be chance. Nothing was built in hardware.
+- A few rules were added after the first four requests. The last two were served with the skill as it is now.
 
-#### Skill
+## What it does not do
 
-- [SKILL.md](.agents/skills/eda-engineer/SKILL.md) - what the agent may and may not do, the happy path
-- [references/pipeline.md](.agents/skills/eda-engineer/references/pipeline.md) - stages, statuses, exit codes, external actions
-- [references/answers.md](.agents/skills/eda-engineer/references/answers.md) - answer keys for `--answer`
-- [references/without-cli.md](.agents/skills/eda-engineer/references/without-cli.md) - what to do without the CLI
-- [scripts/deliver.py](.agents/skills/eda-engineer/scripts/deliver.py) - reports and zip at the end of a run
+- The agent installs, buys, orders and uploads nothing without being told to.
+- Mains voltage, and anything above 60 V DC or 30 V AC, is kept off boards the user builds.
+- It replaces neither a test on real hardware nor a certification. Have a person look at the schematic and the order screen before building.
 
-#### Tools
+## Changing it
 
-- [tools/check_skill_portable.py](tools/check_skill_portable.py) - portability checks (`--sync` refreshes the `.claude` copy)
-- [tools/check_report.py](tools/check_report.py) - checks that a report has the promised section titles
-- [tests/](tests/) - tests of the tools and of `deliver.py` (`python -m unittest discover -s tests`, stdlib only; `pytest` works too)
-- [tests/test_contract.py](tests/test_contract.py) - the skill's facts (external actions, stages, LLM providers, confirmation words, subcommands, flags, templates, the figure titles `deliver.py` reuses) against an AI EDA Engineer checkout: `AI_EDA_ENGINEER_SRC=<checkout> python -m unittest tests.test_contract`
-- [.github/workflows/ci.yml](.github/workflows/ci.yml) - CI: the tests on Python 3.8 to 3.13 (Linux) and 3.12 (Windows, macOS), and the contract tests against the reference commit named in `references/pipeline.md`
-
-## Contributing
-
-- Keep `.agents/skills/eda-engineer/` and `.claude/skills/eda-engineer/` identical: run `python tools/check_skill_portable.py --sync`.
-- A "measured" claim needs its command, versions and result on record.
-- Part facts (pinout, pin function, rating) come from the manufacturer's datasheet, cited; never from memory.
-- Never widen a tolerance to make a test pass.
-- A fact read from a newer AI EDA Engineer: update the commit at the top of `references/pipeline.md` and `AI_EDA_ENGINEER_COMMIT` in the CI workflow together, and keep `tests/test_contract.py` green.
+`.agents/skills/eda-engineer/` and `.claude/skills/eda-engineer/` must stay the same; copy a change to the other folder. CI checks only that the two are the same, that the front matter can be read and that the files in this repository the READMEs link to exist.
 
 ## Acknowledgements
 
-- [AI EDA Engineer](https://github.com/Yuchan-00/AI_EDA_Engineer) reference system - the `ai-eda` CLI the skill drives (MIT + Commons Clause)
-- [KiCad](https://www.kicad.org/) - schematic, PCB, ERC, DRC, Gerber export, run as an external tool (GPL-3.0-or-later)
-- [ngspice](https://ngspice.sourceforge.io/) - circuit simulation, loaded as a shared library (license: see the project)
+- [KiCad](https://www.kicad.org/) - schematic, PCB, ERC, DRC, Gerber export (GPL-3.0-or-later)
+- [ngspice](https://ngspice.sourceforge.io/) - circuit simulation (license: see the project)
+- [AI EDA Engineer](https://github.com/Yuchan-00/AI_EDA_Engineer) - the `ai-eda` CLI that earlier versions of this skill drove (MIT + Commons Clause)
 - [aklofas/kicad-happy](https://github.com/aklofas/kicad-happy) and [fxp/ee-skills](https://github.com/fxp/ee-skills) - studied as references for structure and method, no file copied (MIT; see [NOTICE](NOTICE))
 
 ## License
